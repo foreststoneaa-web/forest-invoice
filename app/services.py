@@ -277,6 +277,8 @@ def run_extraction(conn, receipt_id: int, extractor=None) -> ExtractedReceipt:
     """Read the receipt images with the extractor and apply the result."""
     from .extraction import ExtractionError, get_extractor
 
+    if extractor is None and not config.extraction_available():
+        raise ExtractionError("自動読み取りは無効です (Claude API キー未設定)。テキスト貼り付けか手入力で登録してください。")
     extractor = extractor or get_extractor()
     imgs = receipt_images(conn, receipt_id)
     payload = [(image_abs_path(r).read_bytes(), r["mime"]) for r in imgs]
@@ -291,6 +293,18 @@ def run_extraction(conn, receipt_id: int, extractor=None) -> ExtractedReceipt:
         raise
     apply_extraction(conn, receipt_id, extracted, model)
     return extracted
+
+
+def import_receipt_text(conn, receipt_id: int, text: str) -> ExtractedReceipt:
+    """No-cost path: split text copied from the photo (iPhone text recognition) into lines."""
+    from .textparse import parse_receipt_text
+
+    ex = parse_receipt_text(text)
+    apply_extraction(conn, receipt_id, ex, "text-paste")
+    with transaction(conn):
+        conn.execute("UPDATE receipts SET notes = COALESCE(notes, ''), extraction_json = ? WHERE id = ?",
+                     (ex.model_dump_json(), receipt_id))
+    return ex
 
 
 def apply_extraction(conn, receipt_id: int, ex: ExtractedReceipt, model: str) -> None:

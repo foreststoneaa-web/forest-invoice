@@ -7,12 +7,22 @@
     <input type="file" name="images" accept="image/*" multiple>
     <div style="font-size:40px">📷</div>
     <div id="file-label" style="font-weight:600;color:var(--brand)">写真を撮る / 選ぶ</div>
-    <div class="muted small">長い領収書は複数枚に分けて撮影し、まとめて選択すると 1 枚の領収書として読み取ります。スクリーンショットも可。</div>
+    <div class="muted small">長い領収書は複数枚に分けて撮影し、まとめて選択すると 1 枚の領収書として{% if extraction_available() %}読み取ります{% else %}保存します{% endif %}。スクリーンショットも可。</div>
   </label>
   <div id="preview" class="preview"></div>
   <input type="hidden" name="extract" value="1">
+  {% if extraction_available() %}
   <div class="actions"><button type="submit" class="block" disabled>アップロードして読み取る</button></div>
   <div id="progress" class="progress"><span class="spinner"></span>読み取り中… 20〜60 秒ほどかかります。画面を閉じないでください。</div>
+  {% else %}
+  <div class="actions"><button type="submit" class="block" disabled>アップロードして明細入力へ</button></div>
+  <div id="progress" class="progress"><span class="spinner"></span>アップロード中…</div>
+  <div class="card small" style="margin-top:12px">
+    <strong>自動読み取りは無効 (課金なしモード)</strong><br>
+    写真を保存したあと、次の画面で <strong>iPhone のテキスト認識</strong> を使って無料で明細を作れます:<br>
+    写真アプリでレシートを開く → 右下の「テキスト認識」ボタン (または文字を長押し) → すべて選択 → コピー → この画面の貼り付け欄にペースト。
+  </div>
+  {% endif %}
 </form>
 <div class="card muted small">
   読み取った内容は必ず確認画面で原本と照合してください。領収書に印字されていない項目 (数量・通貨など) は空欄になり「未確認事項」として表示されます。推測で埋めることはありません。<br>

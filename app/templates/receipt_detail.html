@@ -3,17 +3,27 @@
 {% block header %}領収書 #{{ r.id }} · {{ s.code }}{% endblock %}
 {% block content %}
 {% if r.status == 'failed' %}<div class="flash error">読み取り失敗: {{ r.extraction_error }}<br>再読み取りするか、下の項目を手入力してください。</div>{% endif %}
-{% if r.status in ['uploaded', 'extracting'] %}<div class="flash">まだ読み取っていません。「再読み取り」を押すか手入力してください。</div>{% endif %}
+{% if r.status in ['uploaded', 'extracting'] %}<div class="flash">明細はまだありません。写真の文字を貼り付けるか、{% if extraction_available() %}「再読み取り」を押すか、{% endif %}下で手入力してください。</div>{% endif %}
 
 <div class="thumbs">
   {% for img in images %}<a href="/receipts/{{ r.id }}/image/{{ loop.index0 }}" target="_blank"><img src="/receipts/{{ r.id }}/image/{{ loop.index0 }}" alt="receipt image {{ loop.index }}"></a>{% endfor %}
 </div>
 <div class="actions">
-  <form method="post" action="/receipts/{{ r.id }}/reextract" data-confirm="現在の明細を読み取り結果で置き換えます。手入力した内容は消えます。実行しますか?"><button class="small secondary">🔄 再読み取り</button></form>
+  {% if extraction_available() %}<form method="post" action="/receipts/{{ r.id }}/reextract" data-confirm="現在の明細を読み取り結果で置き換えます。手入力した内容は消えます。実行しますか?"><button class="small secondary">🔄 再読み取り</button></form>{% endif %}
   <details style="flex:1"><summary class="small" style="min-height:36px">＋ 画像を追加 (続きのページ)</summary>
     <form method="post" action="/receipts/{{ r.id }}/images" enctype="multipart/form-data"><input type="file" name="images" accept="image/*" multiple><button class="small secondary" style="margin-top:6px">追加</button></form>
   </details>
 </div>
+
+<details class="card" {% if not items %}open{% endif %}>
+  <summary>📋 写真の文字を貼り付けて明細を作る (無料・iPhone のテキスト認識)</summary>
+  <p class="muted small">写真アプリでこのレシートを開く → 右下の「テキスト認識」ボタン (または文字を長押し) → <strong>すべて選択</strong> → <strong>コピー</strong> → 下の欄に貼り付け。
+  金額のある行を明細に、TOTAL / TAX / 日付 / 店名を各欄に振り分けます。読めなかった値は空欄のままです。</p>
+  <form method="post" action="/receipts/{{ r.id }}/parse-text" {% if items %}data-confirm="現在の明細を貼り付けた内容で置き換えます。よろしいですか?"{% endif %}>
+    <textarea name="text" rows="8" placeholder="ここに貼り付け" style="font-family:ui-monospace,monospace;font-size:14px"></textarea>
+    <div class="actions"><button class="secondary">明細に変換</button></div>
+  </form>
+</details>
 
 {% set open_issues = issues|selectattr('resolved', 'equalto', 0)|list %}
 {% if open_issues %}

@@ -41,6 +41,7 @@ templates.env.globals["company"] = config.company
 templates.env.globals["country_name"] = config.country_name
 templates.env.globals["auth_enabled"] = auth.auth_enabled
 templates.env.globals["DOC_TYPES"] = docgen.DOC_TYPES
+templates.env.globals["extraction_available"] = config.extraction_available
 
 Conn = Annotated[sqlite3.Connection, Depends(get_conn)]
 
@@ -225,7 +226,9 @@ def receipt_upload(request: Request, conn: Conn, sid: int, images: list[UploadFi
         return redirect(f"/shipments/{sid}/receipts/new", str(e.detail), "error")
 
     msg, kind = "領収書を登録しました。内容を確認してください。", "info"
-    if extract == "1":
+    if extract == "1" and not config.extraction_available():
+        msg = "領収書の写真を保存しました。写真の文字をコピーして貼り付けるか、明細を手入力してください。"
+    elif extract == "1":
         try:
             services.run_extraction(conn, rid)
         except ExtractionError as e:
@@ -303,6 +306,18 @@ def receipt_reextract(conn: Conn, rid: int):
         return redirect(f"/receipts/{rid}", "再読み取りしました。内容を確認してください。")
     except ExtractionError as e:
         return redirect(f"/receipts/{rid}", f"読み取りに失敗しました: {e}", "error")
+
+
+@app.post("/receipts/{rid}/parse-text")
+def receipt_parse_text(conn: Conn, rid: int, text: str = Form("")):
+    services.get_receipt(conn, rid)
+    if not text.strip():
+        return redirect(f"/receipts/{rid}", "貼り付けるテキストが空です", "error")
+    ex = services.import_receipt_text(conn, rid, text)
+    n = sum(1 for i in ex.items if i.is_product)
+    if n == 0:
+        return redirect(f"/receipts/{rid}", "金額付きの行が見つかりませんでした。明細を手入力してください。", "error")
+    return redirect(f"/receipts/{rid}", f"テキストから {n} 行の明細を作成しました。原本と照合してください。")
 
 
 @app.post("/receipts/{rid}/images")

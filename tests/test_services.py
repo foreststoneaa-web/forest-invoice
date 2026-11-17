@@ -127,3 +127,27 @@ def test_checklist_clean_after_everything_confirmed(env, monkeypatch):
     services.upsert_package(conn, sid, {"package_no": "1", "gross_weight_kg": "3.2", "length_cm": "40", "width_cm": "30", "height_cm": "20"})
     checks = services.shipment_checklist(conn, services.get_shipment(conn, sid))
     assert checks == []
+
+
+def test_text_paste_import_without_api_key(env, monkeypatch):
+    conn = env
+    from app import config
+
+    monkeypatch.setattr(config, "EXTRACTOR", "claude")
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    assert config.extraction_available() is False
+    sid = _shipment(conn)
+    rid = services.create_receipt(conn, sid, [UploadedImage(make_image(), "image/jpeg")])
+    from app.extraction import ExtractionError
+
+    with pytest.raises(ExtractionError):
+        services.run_extraction(conn, rid)
+    text = "TARGET\n11/03/2025\nWOMENS KNIT SWEATER\n2 @ 19.99  39.98\nTRAVEL MUG 20OZ  7.99\nSUBTOTAL 47.97\nTAX 4.56\nTOTAL 52.53\nVISA 52.53\n"
+    ex = services.import_receipt_text(conn, rid, text)
+    r = services.get_receipt(conn, rid)
+    assert r["store_name"] == "TARGET" and r["total"] == "52.53" and r["subtotal"] == "47.97"
+    assert r["purchase_date"] is None and r["purchase_date_raw"] == "11/03/2025"  # ambiguous date not converted
+    assert r["currency"] is None  # '$' / no code -> not guessed
+    items = [i for i in services.list_items(conn, rid) if i["include_in_invoice"]]
+    assert [(i["description_raw"], i["qty"], i["amount"]) for i in items] == [("WOMENS KNIT SWEATER", "2", "39.98"), ("TRAVEL MUG 20OZ", None, "7.99")]
+    assert r["extraction_model"] == "text-paste"

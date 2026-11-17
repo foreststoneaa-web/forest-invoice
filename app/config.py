@@ -32,6 +32,13 @@ CLAUDE_MODEL = os.environ.get("CLAUDE_MODEL", "claude-opus-5-5")
 # "claude" (default) calls the Claude API. "mock" loads tests/fixtures JSON and is used by tests.
 EXTRACTOR = os.environ.get("FOREST_EXTRACTOR", "claude")
 
+def extraction_available() -> bool:
+    """True when receipt images can be read automatically (Claude API key set, or mock in tests)."""
+    if EXTRACTOR == "mock":
+        return True
+    return bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN"))
+
+
 MAX_UPLOAD_BYTES = 25 * 1024 * 1024
 ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/gif", "image/heic", "image/heif"}
 
