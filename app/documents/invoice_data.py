@@ -70,6 +70,7 @@ class Party:
     contact: str
     phone: str = ""
     email: str = ""
+    mobile: str = ""
 
 
 @dataclass
@@ -177,7 +178,7 @@ def build(conn, shipment_id: int, version: int) -> InvoiceData:
     shipper = Party(sh["exporter_name"] or "", exporter_lines, sh["exporter_contact"] or "")
     importer = Party(
         imp.get("name", "FOREST.inc"), list(imp.get("address_lines", [])),
-        imp.get("contact_person", ""), imp.get("phone", ""), imp.get("email", ""),
+        imp.get("contact_person", ""), imp.get("phone", ""), imp.get("email", ""), imp.get("mobile", ""),
     )
     duties = comp.get("defaults", {}).get("duties_and_taxes", "")
     invoice_no = sh["invoice_no"] or sh["code"]

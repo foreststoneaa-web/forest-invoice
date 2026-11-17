@@ -169,6 +169,8 @@ def _party_block(title: str, party, st) -> list:
         out.append(Paragraph(f"Attn: {_esc(party.contact)}", st["cell"]))
     if party.phone:
         out.append(Paragraph(f"Tel: {_esc(party.phone)}", st["cell"]))
+    if party.mobile:
+        out.append(Paragraph(f"Mobile: {_esc(party.mobile)}", st["cell"]))
     if party.email:
         out.append(Paragraph(_esc(party.email), st["cell"]))
     return out

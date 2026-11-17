@@ -2,12 +2,17 @@
   "importer": {
     "name": "FOREST.inc",
     "name_ja": "株式会社FOREST",
-    "address_lines": [],
+    "address_lines": [
+      "4-16-6 Akuranaka, Takarazuka-shi,",
+      "Hyogo 665-0822, JAPAN"
+    ],
     "country": "Japan",
-    "phone": "",
-    "email": "",
+    "phone": "+81-797-87-2119",
+    "email": "ikuta@forest-stone.net",
     "contact_person": "SHINICHI IKUTA",
-    "contact_title": "Import Manager"
+    "contact_title": "Import Manager",
+    "address_ja": "〒665-0822 兵庫県宝塚市安倉中4-16-6",
+    "mobile": "+81-90-1898-4199"
   },
   "defaults": {
     "destination_country": "JP",
@@ -15,14 +20,49 @@
     "duties_and_taxes": "Import duties and consumption tax paid by the importer (Japan side)"
   },
   "countries": {
-    "US": {"name": "United States", "currency": "USD"},
-    "TH": {"name": "Thailand", "currency": "THB"},
-    "CN": {"name": "China", "currency": "CNY"},
-    "HK": {"name": "Hong Kong", "currency": "HKD"},
-    "KR": {"name": "Korea", "currency": "KRW"},
-    "TW": {"name": "Taiwan", "currency": "TWD"},
-    "VN": {"name": "Vietnam", "currency": "VND"},
-    "JP": {"name": "Japan", "currency": "JPY"}
+    "US": {
+      "name": "United States",
+      "currency": "USD"
+    },
+    "TH": {
+      "name": "Thailand",
+      "currency": "THB"
+    },
+    "CN": {
+      "name": "China",
+      "currency": "CNY"
+    },
+    "HK": {
+      "name": "Hong Kong",
+      "currency": "HKD"
+    },
+    "KR": {
+      "name": "Korea",
+      "currency": "KRW"
+    },
+    "TW": {
+      "name": "Taiwan",
+      "currency": "TWD"
+    },
+    "VN": {
+      "name": "Vietnam",
+      "currency": "VND"
+    },
+    "JP": {
+      "name": "Japan",
+      "currency": "JPY"
+    }
   },
-  "incoterms": ["DDP", "DAP", "DPU", "EXW", "FCA", "CPT", "CIP", "FOB", "CFR", "CIF"]
+  "incoterms": [
+    "DDP",
+    "DAP",
+    "DPU",
+    "EXW",
+    "FCA",
+    "CPT",
+    "CIP",
+    "FOB",
+    "CFR",
+    "CIF"
+  ]
 }

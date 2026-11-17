@@ -38,7 +38,7 @@ def _header_rows(ws, data: InvoiceData, title: str) -> int:
         ("Revision", f"Rev.{data.version}", "Consignee / Importer", data.importer.name),
         ("Country of Purchase", data.origin_country, "", "\n".join(data.importer.address_lines)),
         ("Country of Destination", data.destination_country, "", f"Attn: {data.importer.contact}"),
-        ("Shipping Method", data.shipping_method, "", data.importer.phone),
+        ("Shipping Method", data.shipping_method, "", f"Tel: {data.importer.phone}" + (f"  Mobile: {data.importer.mobile}" if data.importer.mobile else "")),
         ("Trade Terms (Incoterms)", data.incoterm, "", data.importer.email),
         ("Duties & Taxes", data.duties_text, "Carrier / Tracking", " / ".join(x for x in (data.carrier, data.tracking_no) if x)),
         ("Ship Date", data.ship_date, "", ""),
