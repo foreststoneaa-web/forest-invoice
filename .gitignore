@@ -1,0 +1,9 @@
+# runtime data (database, uploaded receipts, generated documents)
+data/
+.env
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+.venv/
+venv/

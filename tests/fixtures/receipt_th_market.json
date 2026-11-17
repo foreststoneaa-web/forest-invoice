@@ -1,0 +1,20 @@
+{
+  "is_receipt": true,
+  "language": "th",
+  "store_name": "ร้านผ้าไหมไทย",
+  "store_address": null,
+  "country": null,
+  "purchase_date": null,
+  "purchase_date_raw": "15/11/68",
+  "currency": "THB",
+  "receipt_number": null,
+  "subtotal": null,
+  "tax": null,
+  "total": "2400",
+  "payment_method": "เงินสด",
+  "items": [
+    {"description": "ผ้าไหม 2 เมตร", "description_en": "Thai silk fabric 2 m", "quantity": "2", "unit": "m", "unit_price": "800", "amount": "1600", "is_product": true, "notes": null},
+    {"description": "กระเป๋าผ้า", "description_en": null, "quantity": "4", "unit": null, "unit_price": "200", "amount": "800", "is_product": true, "notes": "handwritten, last digit uncertain"}
+  ],
+  "unclear_points": ["Date is written in Thai Buddhist year format (15/11/68); year not converted.", "No store address printed."]
+}

@@ -1,0 +1,21 @@
+{% extends "base.html" %}
+{% set nav = 'home' %}{% set back_url = '/shipments/' ~ s.id %}
+{% block header %}領収書を追加 · {{ s.code }}{% endblock %}
+{% block content %}
+<form id="upload-form" method="post" action="/shipments/{{ s.id }}/receipts" enctype="multipart/form-data">
+  <label class="dropzone">
+    <input type="file" name="images" accept="image/*" multiple>
+    <div style="font-size:40px">📷</div>
+    <div id="file-label" style="font-weight:600;color:var(--brand)">写真を撮る / 選ぶ</div>
+    <div class="muted small">長い領収書は複数枚に分けて撮影し、まとめて選択すると 1 枚の領収書として読み取ります。スクリーンショットも可。</div>
+  </label>
+  <div id="preview" class="preview"></div>
+  <input type="hidden" name="extract" value="1">
+  <div class="actions"><button type="submit" class="block" disabled>アップロードして読み取る</button></div>
+  <div id="progress" class="progress"><span class="spinner"></span>読み取り中… 20〜60 秒ほどかかります。画面を閉じないでください。</div>
+</form>
+<div class="card muted small">
+  読み取った内容は必ず確認画面で原本と照合してください。領収書に印字されていない項目 (数量・通貨など) は空欄になり「未確認事項」として表示されます。推測で埋めることはありません。<br>
+  同じ画像を 2 回登録すると自動で拒否されます。同じ店・同じ日付・同じ合計の領収書は「重複の疑い」として表示されます。
+</div>
+{% endblock %}

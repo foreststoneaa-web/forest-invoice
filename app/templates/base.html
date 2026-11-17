@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{% block title %}FOREST Invoice{% endblock %}</title>
+<meta name="theme-color" content="#1f5f3f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="FOREST Inv">
+<link rel="manifest" href="/manifest.json">
+<link rel="apple-touch-icon" href="/static/icons/icon-180.png">
+<link rel="icon" href="/static/icons/icon-192.png">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header class="top">
+  {% if back_url is defined and back_url %}<a class="back" href="{{ back_url }}" aria-label="戻る">‹</a>{% endif %}
+  <div class="title">{% block header %}FOREST.inc 仕入れ・インボイス管理{% endblock %}</div>
+  {% block header_right %}{% endblock %}
+</header>
+{% if not auth_enabled() %}<div class="banner">ログイン無効: APP_PASSWORD が設定されていません。信頼できるネットワーク内だけで使ってください。</div>{% endif %}
+<main>
+  {% if flash %}<div class="flash {{ flash_kind }}">{{ flash }}</div>{% endif %}
+  {% block content %}{% endblock %}
+</main>
+<nav class="bottom">
+  <a href="/" class="{% if nav == 'home' %}active{% endif %}"><span>📦</span>案件</a>
+  <a href="/shipments/new" class="{% if nav == 'new' %}active{% endif %}"><span>＋</span>新規案件</a>
+  <a href="/stores" class="{% if nav == 'stores' %}active{% endif %}"><span>🏬</span>店舗</a>
+  {% if auth_enabled() %}<a href="#" onclick="document.getElementById('logout').submit();return false;"><span>⎋</span>ログアウト</a>{% endif %}
+</nav>
+<form id="logout" method="post" action="/logout" hidden></form>
+<script src="/static/app.js"></script>
+{% block scripts %}{% endblock %}
+</body>
+</html>

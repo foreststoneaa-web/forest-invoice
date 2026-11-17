@@ -1,0 +1,28 @@
+{% extends "base.html" %}
+{% set nav = 'home' %}
+{% block header %}発送案件{% endblock %}
+{% block content %}
+<div class="actions"><a class="btn block" href="/shipments/new">＋ 新しい発送案件</a></div>
+{% if not shipments %}
+<div class="card muted">まだ案件がありません。国ごと・発送ごとに案件を作り、その中に領収書を追加していきます。</div>
+{% endif %}
+{% for s in shipments %}
+<a class="card link" href="/shipments/{{ s.id }}">
+  <div class="row">
+    <div class="grow">
+      <div><strong>{{ s.code }}</strong> {% if s.title %}<span class="muted">{{ s.title }}</span>{% endif %}</div>
+      <div class="muted small">{{ country_name(s.origin_country) }} → {{ country_name(s.destination_country) }} · 領収書 {{ s.receipt_count }} 件</div>
+    </div>
+    <div>
+      <span class="badge {% if s.status == 'open' %}brand{% elif s.status == 'shipped' %}ok{% endif %}">{{ {'open':'進行中','shipped':'発送済','closed':'完了'}.get(s.status, s.status) }}</span>
+    </div>
+  </div>
+  <div class="row small" style="margin-top:6px">
+    {% if s.open_issues %}<span class="badge warn">未確認 {{ s.open_issues }}</span>{% endif %}
+    {% if s.unconfirmed_items %}<span class="badge warn">未確認明細 {{ s.unconfirmed_items }}</span>{% endif %}
+    {% if not s.open_issues and not s.unconfirmed_items and s.receipt_count %}<span class="badge ok">確認済み</span>{% endif %}
+    {% if not s.incoterm_confirmed %}<span class="badge danger">貿易条件 未確認</span>{% endif %}
+  </div>
+</a>
+{% endfor %}
+{% endblock %}

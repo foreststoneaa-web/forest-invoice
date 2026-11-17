@@ -1,0 +1,144 @@
+{% extends "base.html" %}
+{% set nav = 'home' %}{% set back_url = '/' %}
+{% block header %}{{ s.code }}{% if s.title %} · {{ s.title }}{% endif %}{% endblock %}
+{% block header_right %}<a href="/shipments/{{ s.id }}/edit">編集</a>{% endblock %}
+{% block content %}
+<div class="card">
+  <dl class="kv">
+    <dt>ルート</dt><dd>{{ country_name(s.origin_country) }} → {{ country_name(s.destination_country) }}</dd>
+    <dt>発送方法</dt><dd>{{ s.shipping_method }}</dd>
+    <dt>貿易条件</dt><dd>{% if s.incoterm and s.incoterm_confirmed %}<span class="ok-text">{{ s.incoterm }} (確認済)</span>{% elif s.incoterm %}<span class="badge warn">{{ s.incoterm }} 未確認</span>{% else %}<span class="badge danger">未確認</span>{% endif %}</dd>
+    <dt>関税・消費税</dt><dd>日本側 (輸入者) 負担</dd>
+    <dt>輸入者</dt><dd>{{ company().importer.name }} / {{ company().importer.contact_person }}</dd>
+    <dt>発送者</dt><dd>{{ s.exporter_name or '未入力' }}</dd>
+    {% if s.carrier or s.tracking_no %}<dt>運送</dt><dd>{{ s.carrier or '' }} {{ s.tracking_no or '' }}</dd>{% endif %}
+    <dt>状態</dt><dd>{{ {'open':'進行中','shipped':'発送済','closed':'完了'}.get(s.status, s.status) }}</dd>
+  </dl>
+</div>
+
+<div class="actions">
+  <a class="btn block" href="/shipments/{{ s.id }}/receipts/new">📷 領収書を追加</a>
+</div>
+
+<h2>合計 (領収書の通貨ごと)</h2>
+<div class="card">
+  {% if totals %}
+  <table>
+    <tr><th>通貨</th><th class="num">明細数</th><th class="num">数量</th><th class="num">金額</th></tr>
+    {% for cur, t in totals.items() %}
+    <tr><td><strong>{{ cur }}</strong></td><td class="num">{{ t.lines }}</td><td class="num">{{ t.qty|qty }}</td>
+      <td class="num totals">{{ t.amount|money(cur) }}{% if t.missing_amount %}<div class="small muted">+金額不明 {{ t.missing_amount }}</div>{% endif %}</td></tr>
+    {% endfor %}
+  </table>
+  {% else %}<span class="muted">商品明細はまだありません。</span>{% endif %}
+</div>
+
+<h2>書類作成の前に (チェックリスト)</h2>
+<div class="card">
+  {% if checklist %}
+  <ul class="check-list" style="padding-left:0;list-style:none;margin:0">
+    {% for c in checklist %}<li class="{{ c.level }}">{{ c.message }}</li>{% endfor %}
+  </ul>
+  <p class="muted small" style="margin-bottom:0">✕ が残っている間、PDF/Excel には DRAFT が表示されます。領収書に無い情報は自動では埋めません。</p>
+  {% else %}<span class="ok-text">すべて確認済みです。正式版を出力できます。</span>{% endif %}
+</div>
+
+<h2>領収書 ({{ receipts|length }})</h2>
+{% for r in receipts %}
+<a class="card link" href="/receipts/{{ r.id }}">
+  <div class="row">
+    {% if r.first_image %}<img src="/receipts/{{ r.id }}/image/0" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:8px;border:1px solid var(--line)">{% endif %}
+    <div class="grow">
+      <div><strong>{{ r.store_name or r.store_name_raw or '店舗不明' }}</strong></div>
+      <div class="muted small">{{ r.purchase_date or r.purchase_date_raw or '日付不明' }} · {{ r.currency or '通貨?' }} {{ r.total|money(r.currency) if r.total else '合計不明' }} · 明細 {{ r.item_count }}</div>
+    </div>
+    <div style="text-align:right">
+      {% if r.status == 'failed' %}<span class="badge danger">読取失敗</span>
+      {% elif r.status == 'confirmed' %}<span class="badge ok">確認済</span>
+      {% elif r.status == 'uploaded' or r.status == 'extracting' %}<span class="badge">未読取</span>
+      {% else %}<span class="badge warn">要確認</span>{% endif %}
+      {% if r.open_issues %}<div class="small muted">未確認 {{ r.open_issues }}</div>{% endif %}
+    </div>
+  </div>
+</a>
+{% else %}
+<div class="card muted">領収書がありません。「領収書を追加」から写真を登録してください。</div>
+{% endfor %}
+
+{% if issues %}
+<h2>未確認事項 ({{ issues|length }})</h2>
+{% for i in issues %}
+<div class="issue">
+  <div><strong>#{{ i.receipt_id }}</strong> {{ i.store_name_raw or '' }}<br>{{ i.message }}</div>
+  <form method="post" action="/issues/{{ i.id }}/resolve"><input type="hidden" name="back" value="/shipments/{{ s.id }}"><button class="small secondary">済</button></form>
+</div>
+{% endfor %}
+{% endif %}
+
+<h2 id="packages">梱包 (Packing List 用)</h2>
+<div class="card">
+  {% if packages %}
+  <table>
+    <tr><th>箱</th><th>種類</th><th>寸法 cm</th><th class="num">総重量 kg</th><th></th></tr>
+    {% for p in packages %}
+    <tr><td>{{ p.package_no }}</td><td>{{ p.kind }}</td><td>{{ p.length_cm or '-' }}×{{ p.width_cm or '-' }}×{{ p.height_cm or '-' }}</td><td class="num">{{ p.gross_weight_kg or '-' }}</td>
+      <td><form method="post" action="/packages/{{ p.id }}/delete" data-confirm="この梱包を削除しますか?"><input type="hidden" name="sid" value="{{ s.id }}"><button class="small danger">削除</button></form></td></tr>
+    {% endfor %}
+  </table>
+  {% if unassigned %}<p class="small muted">箱番号が未設定の明細: {{ unassigned }} 件 (各領収書の明細で箱番号を指定)</p>{% endif %}
+  {% endif %}
+  <details>
+    <summary>＋ 梱包を追加 / 更新</summary>
+    <form method="post" action="/shipments/{{ s.id }}/packages">
+      <div class="grid3">
+        <div><label>箱番号</label><input type="number" name="package_no" min="1" value="{{ (packages|length) + 1 }}" required></div>
+        <div><label>種類</label><input type="text" name="kind" value="Carton"></div>
+        <div><label>総重量 kg</label><input type="text" name="gross_weight_kg" inputmode="decimal"></div>
+        <div><label>長さ cm</label><input type="text" name="length_cm" inputmode="decimal"></div>
+        <div><label>幅 cm</label><input type="text" name="width_cm" inputmode="decimal"></div>
+        <div><label>高さ cm</label><input type="text" name="height_cm" inputmode="decimal"></div>
+        <div><label>正味重量 kg</label><input type="text" name="net_weight_kg" inputmode="decimal"></div>
+      </div>
+      <label>メモ</label><input type="text" name="notes">
+      <div class="actions"><button type="submit" class="secondary">保存</button></div>
+    </form>
+  </details>
+</div>
+
+<h2 id="documents">書類出力</h2>
+<div class="card">
+  <form method="post" action="/shipments/{{ s.id }}/documents">
+    <label>書類</label>
+    <select name="doc_type">
+      <option value="commercial_invoice">Commercial Invoice (PDF)</option>
+      <option value="packing_list">Packing List (PDF)</option>
+      <option value="excel">Excel (Invoice + Packing List + 仕入明細)</option>
+    </select>
+    <label>用紙 (PDF)</label>
+    <select name="paper"><option value="A4">A4</option><option value="Letter">US Letter</option></select>
+    <div class="actions"><button type="submit" class="block">最新版を作成</button></div>
+  </form>
+  <p class="muted small">領収書を追加・修正した後に押すと、新しい版 (Rev.) が作られます。過去の版も残ります。iPhone では PDF を開いて「共有 → プリント」で AirPrint 対応プリンターに印刷できます。</p>
+  {% if documents %}
+  <table>
+    <tr><th>書類</th><th>版</th><th>作成</th><th></th></tr>
+    {% for d in documents %}
+    <tr>
+      <td>{{ DOC_TYPES[d.doc_type] }}{% if d.paper %} <span class="muted small">{{ d.paper }}</span>{% endif %}{% if d.is_draft %} <span class="badge warn">DRAFT</span>{% endif %}<div class="small muted">{{ d.summary }}</div></td>
+      <td>Rev.{{ d.version }}</td>
+      <td class="small muted">{{ d.created_at[:16] }}</td>
+      <td><a class="btn small secondary" href="/documents/{{ d.id }}/download">開く</a></td>
+    </tr>
+    {% endfor %}
+  </table>
+  {% endif %}
+</div>
+
+<details class="card">
+  <summary>案件の削除</summary>
+  <form method="post" action="/shipments/{{ s.id }}/delete" data-confirm="この案件と領収書・書類をすべて削除します。よろしいですか?">
+    <label>確認のため DELETE と入力</label><input type="text" name="confirm" autocomplete="off">
+    <div class="actions"><button class="danger">案件を削除</button></div>
+  </form>
+</details>
+{% endblock %}

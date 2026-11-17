@@ -1,0 +1,21 @@
+{
+  "is_receipt": true,
+  "language": "en",
+  "store_name": "TARGET",
+  "store_address": "3535 S La Cienega Blvd, Los Angeles, CA 90016",
+  "country": "US",
+  "purchase_date": "2025-11-03",
+  "purchase_date_raw": "11/03/2025 02:41 PM",
+  "currency": "USD",
+  "receipt_number": "2-6358-0417-0032-8814-5",
+  "subtotal": "47.97",
+  "tax": "4.56",
+  "total": "52.53",
+  "payment_method": "VISA",
+  "items": [
+    {"description": "WOMENS KNIT SWEATER 253-02-0123", "description_en": "Women's knit sweater", "quantity": "2", "unit": null, "unit_price": "19.99", "amount": "39.98", "is_product": true, "notes": null},
+    {"description": "TRAVEL MUG 20OZ", "description_en": "Travel mug 20oz", "quantity": null, "unit": null, "unit_price": null, "amount": "7.99", "is_product": true, "notes": null},
+    {"description": "BAG FEE", "description_en": "Bag fee", "quantity": null, "unit": null, "unit_price": null, "amount": "0.10", "is_product": false, "notes": null}
+  ],
+  "unclear_points": ["Quantity for TRAVEL MUG is not printed."]
+}

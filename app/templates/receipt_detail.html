@@ -1,0 +1,113 @@
+{% extends "base.html" %}
+{% set nav = 'home' %}{% set back_url = '/shipments/' ~ s.id %}
+{% block header %}領収書 #{{ r.id }} · {{ s.code }}{% endblock %}
+{% block content %}
+{% if r.status == 'failed' %}<div class="flash error">読み取り失敗: {{ r.extraction_error }}<br>再読み取りするか、下の項目を手入力してください。</div>{% endif %}
+{% if r.status in ['uploaded', 'extracting'] %}<div class="flash">まだ読み取っていません。「再読み取り」を押すか手入力してください。</div>{% endif %}
+
+<div class="thumbs">
+  {% for img in images %}<a href="/receipts/{{ r.id }}/image/{{ loop.index0 }}" target="_blank"><img src="/receipts/{{ r.id }}/image/{{ loop.index0 }}" alt="receipt image {{ loop.index }}"></a>{% endfor %}
+</div>
+<div class="actions">
+  <form method="post" action="/receipts/{{ r.id }}/reextract" data-confirm="現在の明細を読み取り結果で置き換えます。手入力した内容は消えます。実行しますか?"><button class="small secondary">🔄 再読み取り</button></form>
+  <details style="flex:1"><summary class="small" style="min-height:36px">＋ 画像を追加 (続きのページ)</summary>
+    <form method="post" action="/receipts/{{ r.id }}/images" enctype="multipart/form-data"><input type="file" name="images" accept="image/*" multiple><button class="small secondary" style="margin-top:6px">追加</button></form>
+  </details>
+</div>
+
+{% set open_issues = issues|selectattr('resolved', 'equalto', 0)|list %}
+{% if open_issues %}
+<h2>未確認事項 ({{ open_issues|length }})</h2>
+{% for i in open_issues %}
+<div class="issue"><div>{{ i.message }}</div>
+  <form method="post" action="/issues/{{ i.id }}/resolve"><input type="hidden" name="back" value="/receipts/{{ r.id }}"><button class="small secondary">済</button></form></div>
+{% endfor %}
+{% endif %}
+
+<form method="post" action="/receipts/{{ r.id }}" id="receipt-form">
+<h2>領収書の情報</h2>
+<div class="card">
+  <div class="grid2">
+    <div><label>店舗名</label><input type="text" name="store_name" value="{{ r.store_name or r.store_name_raw or '' }}"></div>
+    <div><label>店舗の国</label>
+      <select name="store_country"><option value="">— 不明 —</option>{% for code, c in countries.items() %}<option value="{{ code }}" {% if code == (r.store_country or '') %}selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></div>
+    <div><label>購入日</label><input type="date" name="purchase_date" value="{{ r.purchase_date or '' }}">{% if r.purchase_date_raw %}<div class="small muted">印字: {{ r.purchase_date_raw }}</div>{% endif %}</div>
+    <div><label>通貨 {% if not r.currency %}<span class="badge danger">未確定</span>{% endif %}</label>
+      <select name="currency"><option value="">— 不明 —</option>
+        {% set curs = [] %}{% for code, c in countries.items() %}{% if c.currency not in curs %}{% set _ = curs.append(c.currency) %}<option value="{{ c.currency }}" {% if c.currency == r.currency %}selected{% endif %}>{{ c.currency }}</option>{% endif %}{% endfor %}
+      </select>
+      {% if not r.currency and default_currency %}<div class="small muted">案件の国の通貨は {{ default_currency }} ですが、領収書に表記がないため自動設定していません。</div>{% endif %}</div>
+    <div><label>領収書番号</label><input type="text" name="receipt_number" value="{{ r.receipt_number or '' }}"></div>
+    <div><label>小計</label><input type="text" name="subtotal" inputmode="decimal" value="{{ r.subtotal or '' }}"></div>
+    <div><label>税</label><input type="text" name="tax" inputmode="decimal" value="{{ r.tax or '' }}"></div>
+    <div><label>合計</label><input type="text" name="total" inputmode="decimal" value="{{ r.total or '' }}"></div>
+  </div>
+  <label>メモ</label><input type="text" name="notes" value="{{ r.notes or '' }}">
+</div>
+
+<h2>明細 ({{ items|length }})</h2>
+<p class="muted small">「インボイスに含める」を外した行 (税・袋代・値引きなど) は仕入れ明細にだけ残ります。英語品名は Commercial Invoice に印字されます。箱番号は Packing List 用です。</p>
+<div id="items">
+{% for it in items %}
+{% set idx = loop.index0 %}
+<div class="item {% if not it.confirmed %}unconfirmed{% endif %} {% if not it.include_in_invoice %}excluded{% endif %}">
+  <input type="hidden" name="items[{{ idx }}][id]" value="{{ it.id }}">
+  <div class="raw">印字: {{ it.description_raw }}</div>
+  <input type="hidden" name="items[{{ idx }}][description_raw]" value="{{ it.description_raw }}">
+  <label>英語品名 (インボイス用) {% if not it.description_en %}<span class="badge warn">未入力</span>{% endif %}</label>
+  <input type="text" name="items[{{ idx }}][description_en]" value="{{ it.description_en or '' }}">
+  <div class="grid3">
+    <div><label>数量 {% if it.qty is none %}<span class="badge warn">未印字</span>{% endif %}</label><input type="text" name="items[{{ idx }}][qty]" inputmode="decimal" value="{{ it.qty or '' }}"></div>
+    <div><label>単価</label><input type="text" name="items[{{ idx }}][unit_price]" inputmode="decimal" value="{{ it.unit_price or '' }}"></div>
+    <div><label>金額 {% if it.amount is none %}<span class="badge warn">未印字</span>{% endif %}</label><input type="text" name="items[{{ idx }}][amount]" inputmode="decimal" value="{{ it.amount or '' }}"></div>
+    <div><label>単位</label><input type="text" name="items[{{ idx }}][unit]" value="{{ it.unit or '' }}" placeholder="pcs"></div>
+    <div><label>箱番号</label><input type="number" name="items[{{ idx }}][package_no]" value="{{ it.package_no if it.package_no is not none else '' }}" min="1"></div>
+    <div><label>HS コード (任意)</label><input type="text" name="items[{{ idx }}][hs_code]" value="{{ it.hs_code or '' }}"></div>
+  </div>
+  {% if it.notes %}<div class="small muted" style="margin-top:6px">読み取りメモ: {{ it.notes }}</div>{% endif %}
+  <input type="hidden" name="items[{{ idx }}][notes]" value="{{ it.notes or '' }}">
+  <div class="row" style="flex-wrap:wrap">
+    <label class="check"><input type="checkbox" name="items[{{ idx }}][include_in_invoice]" {% if it.include_in_invoice %}checked{% endif %}> インボイスに含める</label>
+    <label class="check"><input type="checkbox" name="items[{{ idx }}][confirmed]" {% if it.confirmed %}checked{% endif %}> 原本と照合した</label>
+    <label class="check"><input type="checkbox" name="items[{{ idx }}][delete]"> 削除</label>
+  </div>
+</div>
+{% endfor %}
+</div>
+<template id="item-template">
+<div class="item unconfirmed">
+  <label>品名 (印字どおり)</label><input type="text" name="items[__IDX__][description_raw]">
+  <label>英語品名 (インボイス用)</label><input type="text" name="items[__IDX__][description_en]">
+  <div class="grid3">
+    <div><label>数量</label><input type="text" name="items[__IDX__][qty]" inputmode="decimal"></div>
+    <div><label>単価</label><input type="text" name="items[__IDX__][unit_price]" inputmode="decimal"></div>
+    <div><label>金額</label><input type="text" name="items[__IDX__][amount]" inputmode="decimal"></div>
+    <div><label>単位</label><input type="text" name="items[__IDX__][unit]" placeholder="pcs"></div>
+    <div><label>箱番号</label><input type="number" name="items[__IDX__][package_no]" min="1"></div>
+    <div><label>HS コード</label><input type="text" name="items[__IDX__][hs_code]"></div>
+  </div>
+  <div class="row" style="flex-wrap:wrap">
+    <label class="check"><input type="checkbox" name="items[__IDX__][include_in_invoice]" checked> インボイスに含める</label>
+    <label class="check"><input type="checkbox" name="items[__IDX__][confirmed]"> 原本と照合した</label>
+  </div>
+</div>
+</template>
+<div class="actions"><button type="button" id="add-item" class="secondary small">＋ 明細を手入力で追加</button></div>
+
+<div class="actions">
+  <button type="submit" name="action" value="save" class="secondary grow">保存</button>
+  <button type="submit" name="action" value="confirm" class="grow">保存して全明細を確認済みにする</button>
+</div>
+</form>
+
+<details class="card">
+  <summary>その他の操作</summary>
+  <form method="post" action="/receipts/{{ r.id }}/move">
+    <label>別の案件へ移動</label>
+    <select name="shipment_id">{% for sh in shipments %}<option value="{{ sh.id }}" {% if sh.id == r.shipment_id %}selected{% endif %}>{{ sh.code }}</option>{% endfor %}</select>
+    <div class="actions"><button class="small secondary">移動</button></div>
+  </form>
+  <form method="post" action="/receipts/{{ r.id }}/delete" data-confirm="この領収書と明細を削除します。よろしいですか?"><div class="actions"><button class="small danger">領収書を削除</button></div></form>
+  {% if r.extraction_model %}<p class="muted small">読み取りモデル: {{ r.extraction_model }} · {{ r.extracted_at }}</p>{% endif %}
+</details>
+{% endblock %}

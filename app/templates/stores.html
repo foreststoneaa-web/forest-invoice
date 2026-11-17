@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% set nav = 'stores' %}{% set back_url = '/' %}
+{% block header %}店舗 (仕入れ先){% endblock %}
+{% block content %}
+<p class="muted small">領収書から読み取った店舗名はここに集まります。表記ゆれ (同じ店が別名で登録) は名前を揃えて保存してください。</p>
+{% for st in stores %}
+<details class="card">
+  <summary>{{ st.name }} <span class="muted small" style="margin-left:8px">{{ country_name(st.country) or '国不明' }} · 領収書 {{ st.receipt_count }}</span></summary>
+  <form method="post" action="/stores/{{ st.id }}">
+    <label>店舗名</label><input type="text" name="name" value="{{ st.name }}" required>
+    <label>国</label><select name="country"><option value="">— 不明 —</option>{% for code, c in countries.items() %}<option value="{{ code }}" {% if code == st.country %}selected{% endif %}>{{ c.name }}</option>{% endfor %}</select>
+    <label>住所</label><input type="text" name="address" value="{{ st.address or '' }}">
+    <label>メモ</label><input type="text" name="notes" value="{{ st.notes or '' }}">
+    <div class="actions"><button class="small secondary">保存</button></div>
+  </form>
+</details>
+{% else %}<div class="card muted">まだ店舗がありません。</div>{% endfor %}
+{% endblock %}

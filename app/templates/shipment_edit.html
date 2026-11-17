@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% set nav = 'home' %}{% set back_url = '/shipments/' ~ s.id %}
+{% block header %}案件情報の編集{% endblock %}
+{% block content %}
+<form method="post" action="/shipments/{{ s.id }}/edit">
+<div class="card">
+  <label>件名</label><input type="text" name="title" value="{{ s.title or '' }}">
+  <div class="grid2">
+    <div><label>仕入れ国</label>
+      <select name="origin_country">{% for code, c in countries.items() %}<option value="{{ code }}" {% if code == s.origin_country %}selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></div>
+    <div><label>仕向国</label>
+      <select name="destination_country">{% for code, c in countries.items() %}<option value="{{ code }}" {% if code == s.destination_country %}selected{% endif %}>{{ c.name }}</option>{% endfor %}</select></div>
+  </div>
+  <label>状態</label>
+  <select name="status">{% for v, l in [('open','進行中'),('shipped','発送済'),('closed','完了')] %}<option value="{{ v }}" {% if v == s.status %}selected{% endif %}>{{ l }}</option>{% endfor %}</select>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0">貿易条件 (この発送で確認)</h2>
+  <label>発送方法</label><input type="text" name="shipping_method" value="{{ s.shipping_method or 'Door-to-Door' }}">
+  <label>Incoterms</label>
+  <select name="incoterm"><option value="">— 未確認 —</option>{% for t in incoterms %}<option value="{{ t }}" {% if t == s.incoterm %}selected{% endif %}>{{ t }}</option>{% endfor %}</select>
+  <label class="check"><input type="checkbox" name="incoterm_confirmed" {% if s.incoterm_confirmed %}checked{% endif %}> 運送会社・発送者と貿易条件を確認した</label>
+  <p class="muted small">会社ルール: 関税・輸入消費税は日本側 (輸入者 {{ company().importer.name }}) 負担。Door-to-Door の場合は DDP か DAP かを運送会社に確認してください。</p>
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0">発送者 (Shipper / Exporter)</h2>
+  <label>名称</label><input type="text" name="exporter_name" value="{{ s.exporter_name or '' }}">
+  <label>住所 (改行可)</label><textarea name="exporter_address">{{ s.exporter_address or '' }}</textarea>
+  <label>連絡先・担当</label><input type="text" name="exporter_contact" value="{{ s.exporter_contact or '' }}">
+</div>
+
+<div class="card">
+  <h2 style="margin-top:0">運送・インボイス情報</h2>
+  <div class="grid2">
+    <div><label>運送会社</label><input type="text" name="carrier" value="{{ s.carrier or '' }}"></div>
+    <div><label>追跡番号</label><input type="text" name="tracking_no" value="{{ s.tracking_no or '' }}"></div>
+    <div><label>発送日</label><input type="date" name="ship_date" value="{{ s.ship_date or '' }}"></div>
+    <div><label>インボイス番号</label><input type="text" name="invoice_no" value="{{ s.invoice_no or '' }}" placeholder="{{ s.code }}"></div>
+    <div><label>インボイス日付</label><input type="date" name="invoice_date" value="{{ s.invoice_date or '' }}"></div>
+  </div>
+  <label>メモ</label><textarea name="notes">{{ s.notes or '' }}</textarea>
+</div>
+<div class="actions"><button type="submit" class="block">保存</button></div>
+</form>
+{% endblock %}

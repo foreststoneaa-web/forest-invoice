@@ -1,0 +1,28 @@
+{
+  "importer": {
+    "name": "FOREST.inc",
+    "name_ja": "株式会社FOREST",
+    "address_lines": [],
+    "country": "Japan",
+    "phone": "",
+    "email": "",
+    "contact_person": "SHINICHI IKUTA",
+    "contact_title": "Import Manager"
+  },
+  "defaults": {
+    "destination_country": "JP",
+    "shipping_method": "Door-to-Door",
+    "duties_and_taxes": "Import duties and consumption tax paid by the importer (Japan side)"
+  },
+  "countries": {
+    "US": {"name": "United States", "currency": "USD"},
+    "TH": {"name": "Thailand", "currency": "THB"},
+    "CN": {"name": "China", "currency": "CNY"},
+    "HK": {"name": "Hong Kong", "currency": "HKD"},
+    "KR": {"name": "Korea", "currency": "KRW"},
+    "TW": {"name": "Taiwan", "currency": "TWD"},
+    "VN": {"name": "Vietnam", "currency": "VND"},
+    "JP": {"name": "Japan", "currency": "JPY"}
+  },
+  "incoterms": ["DDP", "DAP", "DPU", "EXW", "FCA", "CPT", "CIP", "FOB", "CFR", "CIF"]
+}

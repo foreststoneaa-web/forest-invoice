@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% set nav = 'new' %}{% set back_url = '/' %}
+{% block header %}新しい発送案件{% endblock %}
+{% block content %}
+<div class="card">
+  <form method="post" action="/shipments">
+    <label>仕入れ国</label>
+    <select name="origin_country" id="origin" onchange="document.getElementById('code').value=this.selectedOptions[0].dataset.code">
+      {% for code, c in countries.items() if code != 'JP' %}
+      <option value="{{ code }}" data-code="{{ suggested[code] }}">{{ c.name }} ({{ code }}) · {{ c.currency }}</option>
+      {% endfor %}
+    </select>
+    <label>案件コード (インボイス参照番号に使います)</label>
+    <input type="text" id="code" name="code" value="{{ suggested['US'] }}" required>
+    <label>件名 (任意)</label>
+    <input type="text" name="title" placeholder="例: 11月 ロサンゼルス仕入れ">
+    <label>メモ (任意)</label>
+    <textarea name="notes"></textarea>
+    <p class="muted small">輸入者: {{ company().importer.name }} / 担当: {{ company().importer.contact_person }}。発送方法は原則 Door-to-Door、関税・輸入消費税は日本側負担。貿易条件(Incoterms)は案件ごとに「案件情報の編集」で確認してください。</p>
+    <div class="actions"><button type="submit" class="block">作成</button></div>
+  </form>
+</div>
+{% endblock %}
