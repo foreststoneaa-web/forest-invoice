@@ -50,8 +50,19 @@ def ensure_dirs() -> None:
 
 @lru_cache(maxsize=1)
 def company() -> dict:
+    """config/company.json merged with config/company.local.json (gitignored: address, phone, email)."""
     with open(COMPANY_FILE, encoding="utf-8") as f:
-        return json.load(f)
+        data = json.load(f)
+    local = COMPANY_FILE.with_name("company.local.json")
+    if local.exists():
+        with open(local, encoding="utf-8") as f:
+            extra = json.load(f)
+        for section, values in extra.items():
+            if isinstance(values, dict) and isinstance(data.get(section), dict):
+                data[section].update(values)
+            else:
+                data[section] = values
+    return data
 
 
 def country_name(code: str | None) -> str:

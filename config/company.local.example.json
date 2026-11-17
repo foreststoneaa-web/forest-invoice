@@ -1,0 +1,12 @@
+{
+  "importer": {
+    "address_lines": [
+      "4-16-6 Example, City,",
+      "Pref 000-0000, JAPAN"
+    ],
+    "address_ja": "〒000-0000 …",
+    "phone": "+81-…",
+    "mobile": "+81-…",
+    "email": "name@example.com"
+  }
+}

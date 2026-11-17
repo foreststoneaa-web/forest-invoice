@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>FOREST Invoice</title>
+<meta name="theme-color" content="#1f5f3f">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="FOREST Inv">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<header class="top"><a class="back" id="back" href="#/" hidden aria-label="戻る">‹</a><div class="title" id="title">FOREST.inc 仕入れ・インボイス</div><div id="header-right"></div></header>
+<main id="main"><div class="card muted">読み込み中…</div></main>
+<nav class="bottom">
+  <a href="#/" data-nav="home"><span>📦</span>案件</a>
+  <a href="#/shipments/new" data-nav="new"><span>＋</span>新規案件</a>
+  <a href="#/stores" data-nav="stores"><span>🏬</span>店舗</a>
+  <a href="#/settings" data-nav="settings"><span>⚙️</span>設定</a>
+</nav>
+<script src="vendor/pdf-lib.min.js" defer></script>
+<script src="vendor/fontkit.umd.min.js" defer></script>
+<script src="vendor/xlsx.full.min.js" defer></script>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

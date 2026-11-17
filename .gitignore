@@ -7,3 +7,5 @@ __pycache__/
 *.egg-info/
 .venv/
 venv/
+# private contact details for the server edition (merged over config/company.json)
+config/company.local.json

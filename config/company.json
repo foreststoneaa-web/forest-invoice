@@ -2,17 +2,14 @@
   "importer": {
     "name": "FOREST.inc",
     "name_ja": "株式会社FOREST",
-    "address_lines": [
-      "4-16-6 Akuranaka, Takarazuka-shi,",
-      "Hyogo 665-0822, JAPAN"
-    ],
+    "address_lines": [],
     "country": "Japan",
-    "phone": "+81-797-87-2119",
-    "email": "ikuta@forest-stone.net",
+    "phone": "",
+    "email": "",
     "contact_person": "SHINICHI IKUTA",
     "contact_title": "Import Manager",
-    "address_ja": "〒665-0822 兵庫県宝塚市安倉中4-16-6",
-    "mobile": "+81-90-1898-4199"
+    "address_ja": "",
+    "mobile": ""
   },
   "defaults": {
     "destination_country": "JP",

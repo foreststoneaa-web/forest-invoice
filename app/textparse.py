@@ -89,7 +89,7 @@ def parse_receipt_text(text: str) -> ExtractedReceipt:
     raw_lines = [_norm(l) for l in text.splitlines()]
     lines = [l for l in raw_lines if l]
     items: list[ExtractedItem] = []
-    unclear = ["Lines were split from pasted text (iPhone text recognition), not read from the image: check every line against the receipt."]
+    unclear = []
     store = date_iso = date_raw = currency = receipt_no = subtotal = tax = total = None
 
     full = "\n".join(lines)

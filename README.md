@@ -1,7 +1,19 @@
 # forest-invoice — 株式会社FOREST (FOREST.inc) 海外仕入れ・国際発送インボイス管理
 
-アメリカ・タイ・中国などで仕入れた商品の領収書を iPhone で撮影するだけで仕入れ明細を蓄積し、
+アメリカ・タイ・中国などで仕入れた商品のレシートから仕入れ明細を蓄積し、
 英語の Commercial Invoice / Packing List (PDF: A4・US Letter、Excel) を最新版として出力するシステムです。
+
+## 2 つの版
+
+| | **iPhone 単体版 (`pwa/`) — 推奨** | PC/サーバー版 (`app/`) |
+|---|---|---|
+| 必要なもの | iPhone だけ (無料) | PC かサーバーを動かし続ける |
+| データの置き場所 | iPhone の中 (バックアップ書き出しあり) | サーバーの `data/` フォルダ |
+| レシート入力 | iPhone の文字認識 → 貼り付け、手入力 | 同左 + 任意で Claude API 自動読み取り (有料) |
+| 書類作成 | iPhone 内で PDF / Excel を作成し共有・印刷 | サーバーで作成 |
+| 導入手順 | [docs/iphone-standalone.md](docs/iphone-standalone.md) | 下記 |
+
+費用をかけず、PC をつけっぱなしにしない運用なら **iPhone 単体版** を使ってください。
 
 - 輸入者: **FOREST.inc (株式会社FOREST)** 輸入担当者: **SHINICHI IKUTA**
 - 発送方法: 原則 **Door-to-Door**。関税・輸入消費税は **日本側 (輸入者) 負担**

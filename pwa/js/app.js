@@ -1,0 +1,369 @@
+// Single-page app: hash router + views. All data stays on the device (IndexedDB).
+import * as db from './db.js';
+import * as M from './model.js';
+import { fmt, fmtQty } from './money.js';
+import { renderCommercialInvoice, renderPackingList } from './pdf.js';
+import { buildWorkbook } from './excel.js';
+import { exportBackup, importBackup, importSettings, shareOrDownload, downloadBlob } from './backup.js';
+
+export const APP_VERSION = '1.0.0';
+const $ = (sel, root = document) => root.querySelector(sel);
+const h = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const val = (s) => h(s ?? '');
+let flash = null;
+
+function toast(msg, kind = 'info', ms = 3500) {
+  const t = document.createElement('div'); t.className = 'toast ' + kind; t.textContent = msg; document.body.appendChild(t);
+  setTimeout(() => t.remove(), ms);
+}
+function busy(on, msg = '処理中…') {
+  let b = $('#busy');
+  if (!on) { b && b.remove(); return; }
+  if (!b) { b = document.createElement('div'); b.id = 'busy'; b.className = 'busy'; b.innerHTML = `<span class="spinner"></span><div></div>`; document.body.appendChild(b); }
+  b.lastElementChild.textContent = msg;
+}
+function setHeader(title, back = null, right = '') {
+  $('#title').textContent = title; const b = $('#back'); b.hidden = !back; if (back) b.href = back; $('#header-right').innerHTML = right;
+}
+function setNav(name) { document.querySelectorAll('nav.bottom a').forEach((a) => a.classList.toggle('active', a.dataset.nav === name)); }
+function render(html) {
+  const f = flash ? `<div class="flash ${flash.kind}">${h(flash.msg)}</div>` : ''; flash = null;
+  $('#main').innerHTML = f + html; window.scrollTo(0, 0);
+}
+function go(hash, msg = null, kind = 'info') { if (msg) flash = { msg, kind }; if (location.hash === hash) route(); else location.hash = hash; }
+const statusBadge = (r) => r.status === 'confirmed' ? '<span class="badge ok">確認済</span>' : r.item_count === 0 ? '<span class="badge">明細なし</span>' : '<span class="badge warn">要確認</span>';
+const countryOptions = (sel, blank = null) => (blank !== null ? `<option value="">${h(blank)}</option>` : '') + Object.entries(M.COUNTRIES).map(([c, v]) => `<option value="${c}" ${c === sel ? 'selected' : ''}>${h(v.name)}</option>`).join('');
+
+// ----------------------------------------------------------------------------- views
+async function viewHome() {
+  setHeader('発送案件'); setNav('home');
+  const ships = await M.listShipments();
+  const settings = await M.getSettings();
+  const setupHint = settings.importer.address_lines.length ? '' : `<a class="card link" href="#/settings"><strong>⚙️ 初期設定が未完了</strong><div class="muted small">輸入者 (FOREST.inc) の住所・連絡先を設定画面で入れてください。設定ファイルの読み込みでも可。</div></a>`;
+  render(`${setupHint}<div class="actions"><a class="btn block" href="#/shipments/new">＋ 新しい発送案件</a></div>
+    ${ships.length ? '' : '<div class="card muted">まだ案件がありません。国ごと・発送ごとに案件を作り、その中に領収書を追加していきます。</div>'}
+    ${ships.map((s) => `<a class="card link" href="#/shipments/${s.id}">
+      <div class="row"><div class="grow"><div><strong>${h(s.code)}</strong> <span class="muted">${h(s.title)}</span></div>
+        <div class="muted small">${h(M.countryName(s.origin_country))} → ${h(M.countryName(s.destination_country))} · 領収書 ${s.receipt_count} 件</div></div>
+        <span class="badge ${s.status === 'open' ? 'brand' : s.status === 'shipped' ? 'ok' : ''}">${M.STATUS_LABEL[s.status] || s.status}</span></div>
+      <div class="row small" style="margin-top:6px">${s.open_issues ? `<span class="badge warn">未確認 ${s.open_issues}</span>` : ''}${s.unconfirmed_items ? `<span class="badge warn">未確認明細 ${s.unconfirmed_items}</span>` : ''}
+        ${!s.open_issues && !s.unconfirmed_items && s.receipt_count ? '<span class="badge ok">確認済み</span>' : ''}${!s.incoterm_confirmed ? '<span class="badge danger">貿易条件 未確認</span>' : ''}</div></a>`).join('')}`);
+}
+
+async function viewShipmentNew() {
+  setHeader('新しい発送案件', '#/'); setNav('new');
+  const codes = {}; for (const c of Object.keys(M.COUNTRIES)) codes[c] = await M.suggestCode(c);
+  render(`<div class="card"><form data-action="shipment-create">
+    <label>仕入れ国</label><select name="origin_country" id="origin">${Object.entries(M.COUNTRIES).filter(([c]) => c !== 'JP').map(([c, v]) => `<option value="${c}" data-code="${codes[c]}">${h(v.name)} (${c}) · ${v.currency}</option>`).join('')}</select>
+    <label>案件コード (インボイス参照番号に使います)</label><input type="text" name="code" id="code" value="${codes.US}" required>
+    <label>件名 (任意)</label><input type="text" name="title" placeholder="例: 11月 ロサンゼルス仕入れ">
+    <label>メモ (任意)</label><textarea name="notes"></textarea>
+    <p class="muted small">発送方法は原則 Door-to-Door、関税・輸入消費税は日本側負担。貿易条件 (Incoterms) は案件ごとに「編集」で確認してください。</p>
+    <div class="actions"><button type="submit" class="block">作成</button></div></form></div>`);
+  $('#origin').addEventListener('change', (e) => { $('#code').value = e.target.selectedOptions[0].dataset.code; });
+}
+
+async function viewShipment(id) {
+  const s = await db.get('shipments', id);
+  if (!s) return render('<div class="card">案件が見つかりません</div>');
+  setHeader(`${s.code}${s.title ? ' · ' + s.title : ''}`, '#/', `<a href="#/shipments/${id}/edit">編集</a>`); setNav('home');
+  const [receipts, items, checks, issues, packages, docs] = await Promise.all([M.listReceipts(id), M.shipmentItems(id), M.checklist(s), db.byIndex('issues', 'shipment_id', id), M.listPackages(id), db.byIndex(db.FILE_STORE, 'shipment_id', id)]);
+  const totals = M.totalsByCurrency(items);
+  const openIssues = issues.filter((i) => !i.resolved);
+  const unassigned = items.filter((i) => !i.package_no).length;
+  docs.sort((a, b) => b.created_at.localeCompare(a.created_at));
+  render(`
+  <div class="card"><dl class="kv">
+    <dt>ルート</dt><dd>${h(M.countryName(s.origin_country))} → ${h(M.countryName(s.destination_country))}</dd>
+    <dt>発送方法</dt><dd>${h(s.shipping_method)}</dd>
+    <dt>貿易条件</dt><dd>${s.incoterm && s.incoterm_confirmed ? `<span class="ok-text">${h(s.incoterm)} (確認済)</span>` : s.incoterm ? `<span class="badge warn">${h(s.incoterm)} 未確認</span>` : '<span class="badge danger">未確認</span>'}</dd>
+    <dt>関税・消費税</dt><dd>日本側 (輸入者) 負担</dd>
+    <dt>発送者</dt><dd>${h(s.exporter_name) || '未入力'}</dd>
+    ${s.carrier || s.tracking_no ? `<dt>運送</dt><dd>${h(s.carrier)} ${h(s.tracking_no)}</dd>` : ''}
+    <dt>状態</dt><dd>${M.STATUS_LABEL[s.status] || s.status}</dd></dl></div>
+  <div class="actions"><a class="btn block" href="#/shipments/${id}/receipts/new">🧾 領収書を追加</a></div>
+
+  <h2>合計 (領収書の通貨ごと)</h2>
+  <div class="card">${Object.keys(totals).length ? `<table><tr><th>通貨</th><th class="num">明細数</th><th class="num">数量</th><th class="num">金額</th></tr>
+    ${Object.entries(totals).map(([c, t]) => `<tr><td><strong>${h(c)}</strong></td><td class="num">${t.lines}</td><td class="num">${fmtQty(t.qty)}</td><td class="num totals">${fmt(t.amount, c)}${t.missing_amount ? `<div class="small muted">+金額不明 ${t.missing_amount}</div>` : ''}</td></tr>`).join('')}</table>` : '<span class="muted">商品明細はまだありません。</span>'}</div>
+
+  <h2>書類作成の前に (チェックリスト)</h2>
+  <div class="card">${checks.length ? `<ul class="check-list" style="padding-left:0;list-style:none;margin:0">${checks.map((c) => `<li class="${c.level}">${h(c.ja || c.message)}</li>`).join('')}</ul>
+    <p class="muted small" style="margin-bottom:0">✕ が残っている間、PDF/Excel には DRAFT が表示されます。領収書に無い情報は自動では埋めません。</p>` : '<span class="ok-text">すべて確認済みです。正式版を出力できます。</span>'}</div>
+
+  <h2>領収書 (${receipts.length})</h2>
+  ${receipts.map((r) => `<a class="card link" href="#/receipts/${r.id}"><div class="row"><div class="grow"><div><strong>${h(r.store_name) || '店舗不明'}</strong></div>
+    <div class="muted small">${h(r.purchase_date || r.purchase_date_raw) || '日付不明'} · ${h(r.currency) || '通貨?'} ${r.total ? fmt(r.total, r.currency) : '合計不明'} · 明細 ${r.item_count}</div></div>
+    <div style="text-align:right">${statusBadge(r)}${r.open_issues ? `<div class="small muted">未確認 ${r.open_issues}</div>` : ''}</div></div></a>`).join('') || '<div class="card muted">領収書がありません。「領収書を追加」から登録してください。</div>'}
+
+  ${openIssues.length ? `<h2>未確認事項 (${openIssues.length})</h2>${openIssues.map((i) => `<div class="issue"><div>${h(i.message_ja || i.message)}</div><button class="small secondary" data-action="resolve-issue" data-id="${i.id}">済</button></div>`).join('')}` : ''}
+
+  <h2 id="packages">梱包 (Packing List 用)</h2>
+  <div class="card">${packages.length ? `<table><tr><th>箱</th><th>種類</th><th>寸法 cm</th><th class="num">総重量 kg</th><th></th></tr>
+    ${packages.map((p) => `<tr><td>${p.package_no}</td><td>${h(p.kind)}</td><td>${h(p.length_cm) || '-'}×${h(p.width_cm) || '-'}×${h(p.height_cm) || '-'}</td><td class="num">${h(p.gross_weight_kg) || '-'}</td><td><button class="small danger" data-action="package-delete" data-id="${p.id}">削除</button></td></tr>`).join('')}</table>
+    ${unassigned ? `<p class="small muted">箱番号が未設定の明細: ${unassigned} 件 (各領収書の明細で箱番号を指定)</p>` : ''}` : ''}
+    <details><summary>＋ 梱包を追加 / 更新</summary><form data-action="package-save">
+      <div class="grid3"><div><label>箱番号</label><input type="number" name="package_no" min="1" value="${packages.length + 1}" required></div>
+      <div><label>種類</label><input type="text" name="kind" value="Carton"></div><div><label>総重量 kg</label><input type="text" name="gross_weight_kg" inputmode="decimal"></div>
+      <div><label>長さ cm</label><input type="text" name="length_cm" inputmode="decimal"></div><div><label>幅 cm</label><input type="text" name="width_cm" inputmode="decimal"></div>
+      <div><label>高さ cm</label><input type="text" name="height_cm" inputmode="decimal"></div><div><label>正味重量 kg</label><input type="text" name="net_weight_kg" inputmode="decimal"></div></div>
+      <label>メモ</label><input type="text" name="notes"><div class="actions"><button type="submit" class="secondary">保存</button></div></form></details></div>
+
+  <h2 id="documents">書類出力</h2>
+  <div class="card"><form data-action="doc-generate">
+    <label>書類</label><select name="doc_type"><option value="commercial_invoice">Commercial Invoice (PDF)</option><option value="packing_list">Packing List (PDF)</option><option value="excel">Excel (Invoice + Packing List + 仕入明細)</option></select>
+    <label>用紙 (PDF)</label><select name="paper"><option value="A4">A4</option><option value="Letter">US Letter</option></select>
+    <div class="actions"><button type="submit" class="block">最新版を作成して共有 / 印刷</button></div></form>
+    <p class="muted small">作成すると共有シートが開きます。「プリント」で AirPrint 対応プリンターに印刷、「"ファイル"に保存」で保存できます。領収書を追加・修正した後にもう一度押すと新しい版 (Rev.) になります。</p>
+    ${docs.length ? docs.map((d) => `<div class="doc-row"><div class="grow">${h(M.DOC_TYPES[d.doc_type])}${d.paper ? ` <span class="muted small">${d.paper}</span>` : ''} Rev.${d.version}${d.is_draft ? ' <span class="badge warn">DRAFT</span>' : ''}<div class="small muted">${h(d.summary)} · ${h(d.created_at.slice(0, 16).replace('T', ' '))}</div></div>
+      <button class="small secondary" data-action="doc-open" data-id="${d.id}">共有</button></div>`).join('') : ''}</div>
+
+  <details class="card"><summary>案件の削除</summary><form data-action="shipment-delete"><label>確認のため DELETE と入力</label><input type="text" name="confirm" autocomplete="off"><div class="actions"><button class="danger">案件を削除</button></div></form></details>`);
+}
+
+async function viewShipmentEdit(id) {
+  const s = await db.get('shipments', id);
+  setHeader('案件情報の編集', `#/shipments/${id}`); setNav('home');
+  render(`<form data-action="shipment-save">
+  <div class="card"><label>件名</label><input type="text" name="title" value="${val(s.title)}">
+    <div class="grid2"><div><label>仕入れ国</label><select name="origin_country">${countryOptions(s.origin_country)}</select></div><div><label>仕向国</label><select name="destination_country">${countryOptions(s.destination_country)}</select></div></div>
+    <label>状態</label><select name="status">${Object.entries(M.STATUS_LABEL).map(([v, l]) => `<option value="${v}" ${v === s.status ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+  <div class="card"><h2 style="margin-top:0">貿易条件 (この発送で確認)</h2>
+    <label>発送方法</label><input type="text" name="shipping_method" value="${val(s.shipping_method || 'Door-to-Door')}">
+    <label>Incoterms</label><select name="incoterm"><option value="">— 未確認 —</option>${M.INCOTERMS.map((t) => `<option value="${t}" ${t === s.incoterm ? 'selected' : ''}>${t}</option>`).join('')}</select>
+    <label class="check"><input type="checkbox" name="incoterm_confirmed" ${s.incoterm_confirmed ? 'checked' : ''}> 運送会社・発送者と貿易条件を確認した</label>
+    <p class="muted small">会社ルール: 関税・輸入消費税は日本側 (輸入者) 負担。Door-to-Door の場合は DDP か DAP かを運送会社に確認してください。</p></div>
+  <div class="card"><h2 style="margin-top:0">発送者 (Shipper / Exporter)</h2>
+    <label>名称</label><input type="text" name="exporter_name" value="${val(s.exporter_name)}"><label>住所 (改行可)</label><textarea name="exporter_address">${val(s.exporter_address)}</textarea>
+    <label>連絡先・担当</label><input type="text" name="exporter_contact" value="${val(s.exporter_contact)}"></div>
+  <div class="card"><h2 style="margin-top:0">運送・インボイス情報</h2><div class="grid2">
+    <div><label>運送会社</label><input type="text" name="carrier" value="${val(s.carrier)}"></div><div><label>追跡番号</label><input type="text" name="tracking_no" value="${val(s.tracking_no)}"></div>
+    <div><label>発送日</label><input type="date" name="ship_date" value="${val(s.ship_date)}"></div><div><label>インボイス番号</label><input type="text" name="invoice_no" value="${val(s.invoice_no)}" placeholder="${val(s.code)}"></div>
+    <div><label>インボイス日付</label><input type="date" name="invoice_date" value="${val(s.invoice_date)}"></div></div>
+    <label>メモ</label><textarea name="notes">${val(s.notes)}</textarea></div>
+  <div class="actions"><button type="submit" class="block">保存</button></div></form>`);
+}
+
+async function viewReceiptNew(shipmentId) {
+  const s = await db.get('shipments', shipmentId);
+  setHeader(`領収書を追加 · ${s.code}`, `#/shipments/${shipmentId}`); setNav('home');
+  render(`<div class="card">
+    <strong>📋 レシートの文字を貼り付ける (無料・iPhone のテキスト認識)</strong>
+    <ol class="small muted" style="padding-left:20px;margin:8px 0">
+      <li><strong>カメラ</strong> アプリでレシートに向ける → 右下に出る <strong>テキスト認識ボタン</strong> をタップ (写真アプリで撮影済みの写真を開いても同じ)</li>
+      <li><strong>すべて選択</strong> → <strong>コピー</strong></li>
+      <li>このアプリに戻り、下の欄を長押し → <strong>ペースト</strong> → 「明細に変換」</li></ol>
+    <form data-action="receipt-paste"><textarea name="text" class="paste" placeholder="ここに貼り付け"></textarea>
+      <div class="actions"><button type="submit" class="block">明細に変換</button></div></form>
+    <p class="muted small">金額のある行を明細に、TOTAL / TAX / 日付 / 店名をそれぞれの欄に振り分けます。読めなかった値は空欄のまま「未確認事項」になります。推測で埋めることはありません。同じ内容を 2 回貼ると拒否されます。</p></div>
+  <div class="card"><strong>✍️ 手入力で登録</strong><div class="muted small">文字認識が使えないレシートは、空の領収書を作って明細を手で入力します。</div>
+    <div class="actions"><button class="secondary block" data-action="receipt-manual">空の領収書を作る</button></div></div>`);
+}
+
+async function viewReceipt(id) {
+  const r = await db.get('receipts', id);
+  if (!r) return render('<div class="card">領収書が見つかりません</div>');
+  const s = await db.get('shipments', r.shipment_id);
+  setHeader(`領収書 · ${s.code}`, `#/shipments/${r.shipment_id}`); setNav('home');
+  const [items, issues, packages, ships] = await Promise.all([db.byIndex('items', 'receipt_id', id), db.byIndex('issues', 'receipt_id', id), M.listPackages(r.shipment_id), db.all('shipments')]);
+  items.sort((a, b) => a.line_no - b.line_no);
+  const open = issues.filter((i) => !i.resolved);
+  const itemCard = (it, idx) => `<div class="item ${it.confirmed ? '' : 'unconfirmed'} ${it.include_in_invoice ? '' : 'excluded'}">
+    <input type="hidden" name="items[${idx}][id]" value="${val(it.id)}">
+    <label>品名 (印字どおり)</label><input type="text" name="items[${idx}][description_raw]" value="${val(it.description_raw)}">
+    <label>英語品名 (インボイス用) ${it.description_en ? '' : '<span class="badge warn">未入力</span>'}</label><input type="text" name="items[${idx}][description_en]" value="${val(it.description_en)}">
+    <div class="grid3"><div><label>数量 ${it.qty ? '' : '<span class="badge warn">未印字</span>'}</label><input type="text" name="items[${idx}][qty]" inputmode="decimal" value="${val(it.qty)}"></div>
+      <div><label>単価</label><input type="text" name="items[${idx}][unit_price]" inputmode="decimal" value="${val(it.unit_price)}"></div>
+      <div><label>金額 ${it.amount ? '' : '<span class="badge warn">未印字</span>'}</label><input type="text" name="items[${idx}][amount]" inputmode="decimal" value="${val(it.amount)}"></div>
+      <div><label>単位</label><input type="text" name="items[${idx}][unit]" value="${val(it.unit)}" placeholder="pcs"></div>
+      <div><label>箱番号</label><input type="number" name="items[${idx}][package_no]" value="${val(it.package_no)}" min="1"></div>
+      <div><label>HS コード (任意)</label><input type="text" name="items[${idx}][hs_code]" value="${val(it.hs_code)}"></div></div>
+    ${it.notes ? `<div class="small muted" style="margin-top:6px">メモ: ${h(it.notes)}</div>` : ''}<input type="hidden" name="items[${idx}][notes]" value="${val(it.notes)}">
+    <div class="row" style="flex-wrap:wrap"><label class="check"><input type="checkbox" name="items[${idx}][include_in_invoice]" ${it.include_in_invoice ? 'checked' : ''}> インボイスに含める</label>
+      <label class="check"><input type="checkbox" name="items[${idx}][confirmed]" ${it.confirmed ? 'checked' : ''}> 原本と照合した</label><label class="check"><input type="checkbox" name="items[${idx}][delete]"> 削除</label></div></div>`;
+  render(`
+  ${items.length ? '' : '<div class="flash">明細はまだありません。下の貼り付け欄か「明細を手入力で追加」で登録してください。</div>'}
+  ${r.source === 'paste' ? '<p class="muted small">この明細は貼り付けたテキストから作成したものです (画像の読み取りではありません)。必ず原本と照合してください。</p>' : ''}
+  <details class="card" ${items.length ? '' : 'open'}><summary>📋 レシートの文字を貼り付けて明細を作る</summary>
+    <p class="muted small">カメラ/写真のテキスト認識 → すべて選択 → コピー → 下に貼り付け。${items.length ? '現在の明細は置き換えられます。' : ''}</p>
+    <form data-action="receipt-reparse" ${items.length ? 'data-confirm="現在の明細を貼り付けた内容で置き換えます。よろしいですか?"' : ''}><textarea name="text" class="paste" placeholder="ここに貼り付け"></textarea><div class="actions"><button class="secondary">明細に変換</button></div></form></details>
+  ${open.length ? `<h2>未確認事項 (${open.length})</h2>${open.map((i) => `<div class="issue"><div>${h(i.message_ja || i.message)}</div><button class="small secondary" data-action="resolve-issue" data-id="${i.id}">済</button></div>`).join('')}` : ''}
+  <form data-action="receipt-save" id="receipt-form">
+  <h2>領収書の情報</h2>
+  <div class="card"><div class="grid2">
+    <div><label>店舗名</label><input type="text" name="store_name" value="${val(r.store_name)}"></div>
+    <div><label>店舗の国</label><select name="store_country">${countryOptions(r.store_country, '— 不明 —')}</select></div>
+    <div><label>購入日</label><input type="date" name="purchase_date" value="${val(r.purchase_date)}">${r.purchase_date_raw ? `<div class="small muted">印字: ${h(r.purchase_date_raw)}</div>` : ''}</div>
+    <div><label>通貨 ${r.currency ? '' : '<span class="badge danger">未確定</span>'}</label><select name="currency"><option value="">— 不明 —</option>${M.CURRENCIES.map((c) => `<option value="${c}" ${c === r.currency ? 'selected' : ''}>${c}</option>`).join('')}</select>
+      ${!r.currency && M.COUNTRIES[s.origin_country] ? `<div class="small muted">案件の国の通貨は ${M.COUNTRIES[s.origin_country].currency} ですが、領収書に表記がないため自動設定していません。</div>` : ''}</div>
+    <div><label>領収書番号</label><input type="text" name="receipt_number" value="${val(r.receipt_number)}"></div>
+    <div><label>小計</label><input type="text" name="subtotal" inputmode="decimal" value="${val(r.subtotal)}"></div>
+    <div><label>税</label><input type="text" name="tax" inputmode="decimal" value="${val(r.tax)}"></div>
+    <div><label>合計</label><input type="text" name="total" inputmode="decimal" value="${val(r.total)}"></div></div>
+    <label>メモ</label><input type="text" name="notes" value="${val(r.notes)}"></div>
+  <h2>明細 (${items.length})</h2>
+  <p class="muted small">「インボイスに含める」を外した行 (税・袋代・値引きなど) は仕入れ明細にだけ残ります。英語品名は Commercial Invoice に印字されます。箱番号は Packing List 用${packages.length ? ` (登録済み: ${packages.map((p) => p.package_no).join(', ')})` : ''}。</p>
+  <div id="items">${items.map(itemCard).join('')}</div>
+  <div class="actions"><button type="button" id="add-item" class="secondary small">＋ 明細を手入力で追加</button></div>
+  <div class="actions"><button type="submit" name="action" value="save" class="secondary grow">保存</button><button type="submit" name="action" value="confirm" class="grow">保存して全明細を確認済みにする</button></div>
+  </form>
+  <details class="card"><summary>その他の操作</summary>
+    <form data-action="receipt-move"><label>別の案件へ移動</label><select name="shipment_id">${ships.map((x) => `<option value="${x.id}" ${x.id === r.shipment_id ? 'selected' : ''}>${h(x.code)}</option>`).join('')}</select><div class="actions"><button class="small secondary">移動</button></div></form>
+    <button class="small danger" data-action="receipt-delete" data-confirm="この領収書と明細を削除します。よろしいですか?">領収書を削除</button>
+    ${r.raw_text ? `<details style="margin-top:10px"><summary class="small">貼り付けた元テキスト</summary><pre class="small muted" style="white-space:pre-wrap">${h(r.raw_text)}</pre></details>` : ''}</details>`);
+  $('#add-item').addEventListener('click', () => {
+    const list = $('#items'); const idx = list.querySelectorAll('.item').length;
+    const div = document.createElement('div'); div.innerHTML = itemCard({ id: '', description_raw: '', description_en: '', qty: '', unit: '', unit_price: '', amount: '', hs_code: '', package_no: '', include_in_invoice: true, confirmed: false, notes: '' }, idx);
+    list.appendChild(div.firstElementChild); div.remove && null;
+    list.lastElementChild.querySelector('input[type=text]').focus();
+  });
+}
+
+async function viewStores() {
+  setHeader('店舗 (仕入れ先)', '#/'); setNav('stores');
+  const receipts = await db.all('receipts');
+  const groups = {};
+  for (const r of receipts) { const k = r.store_name || '(店舗不明)'; (groups[k] ||= { name: r.store_name, country: r.store_country, count: 0 }).count += 1; if (r.store_country) groups[k].country = r.store_country; }
+  const list = Object.values(groups).sort((a, b) => (a.country || '').localeCompare(b.country || '') || (a.name || '').localeCompare(b.name || ''));
+  render(`<p class="muted small">領収書から読み取った店舗名がここに集まります。表記ゆれ (同じ店が別名で登録) は名前を揃えて保存すると、その店の領収書すべてに反映されます。</p>
+    ${list.map((g) => `<details class="card"><summary>${h(g.name) || '(店舗不明)'} <span class="muted small" style="margin-left:8px">${h(M.countryName(g.country)) || '国不明'} · 領収書 ${g.count}</span></summary>
+      <form data-action="store-rename" data-old="${val(g.name)}"><label>店舗名</label><input type="text" name="name" value="${val(g.name)}" required><label>国</label><select name="country">${countryOptions(g.country, '— 不明 —')}</select>
+      <div class="actions"><button class="small secondary">保存</button></div></form></details>`).join('') || '<div class="card muted">まだ店舗がありません。</div>'}`);
+}
+
+async function viewSettings() {
+  setHeader('設定', '#/'); setNav('settings');
+  const st = await M.getSettings(); const imp = st.importer;
+  const persisted = navigator.storage?.persisted ? await navigator.storage.persisted() : null;
+  const est = navigator.storage?.estimate ? await navigator.storage.estimate() : null;
+  const counts = { shipments: (await db.all('shipments')).length, receipts: (await db.all('receipts')).length, items: (await db.all('items')).length };
+  render(`<form data-action="settings-save"><div class="card"><h2 style="margin-top:0">輸入者 (Consignee / Importer)</h2>
+    <label>英語社名</label><input type="text" name="name" value="${val(imp.name)}"><label>日本語社名</label><input type="text" name="name_ja" value="${val(imp.name_ja)}">
+    <label>英語住所 (改行で複数行)</label><textarea name="address_lines">${val(imp.address_lines.join('\n'))}</textarea>
+    <div class="grid2"><div><label>会社電話</label><input type="text" name="phone" value="${val(imp.phone)}"></div><div><label>携帯電話</label><input type="text" name="mobile" value="${val(imp.mobile)}"></div></div>
+    <label>メール</label><input type="text" name="email" value="${val(imp.email)}"><label>担当者 (英語表記)</label><input type="text" name="contact_person" value="${val(imp.contact_person)}">
+    <label>既定の発送方法</label><input type="text" name="shipping_method" value="${val(st.shipping_method)}"><label>関税・税の文言 (書類に印字)</label><input type="text" name="duties_text" value="${val(st.duties_text)}">
+    <div class="actions"><button type="submit" class="block">保存</button></div></div></form>
+  <div class="card"><h2 style="margin-top:0">バックアップ</h2>
+    <p class="muted small">データはこの iPhone の中だけにあります (案件 ${counts.shipments} / 領収書 ${counts.receipts} / 明細 ${counts.items})。機種変更や紛失に備えて、定期的に書き出して iCloud Drive などに保存してください。</p>
+    <div class="actions"><button class="secondary grow" data-action="backup-export">📤 バックアップを書き出す</button></div>
+    <label>バックアップを読み込む (JSON)</label><input type="file" id="backup-file" accept="application/json,.json">
+    <div class="actions"><button class="secondary small" data-action="backup-import" data-mode="merge">追加して取り込む</button><button class="danger small" data-action="backup-import" data-mode="replace" data-confirm="この iPhone のデータをすべて置き換えます。よろしいですか?">置き換えて取り込む</button></div>
+    <label>設定ファイルを読み込む (輸入者情報のみ)</label><input type="file" id="settings-file" accept="application/json,.json"><div class="actions"><button class="secondary small" data-action="settings-import">設定を取り込む</button></div></div>
+  <div class="card"><h2 style="margin-top:0">このアプリについて</h2>
+    <dl class="kv"><dt>バージョン</dt><dd>${APP_VERSION}</dd><dt>保存の保護</dt><dd>${persisted === null ? '不明' : persisted ? '有効 (自動削除されにくい)' : '通常'}</dd>
+    <dt>使用容量</dt><dd>${est ? `${Math.round((est.usage || 0) / 1024)} KB` : '不明'}</dd></dl>
+    <p class="muted small">ホーム画面に追加して使うと、Safari の一時データ削除の対象になりにくくなります。</p>
+    <details><summary class="small">すべてのデータを削除</summary><button class="danger small" data-action="wipe" data-confirm="この iPhone 上のすべての案件・領収書・設定を削除します。元に戻せません。よろしいですか?">削除する</button></details></div>`);
+}
+
+// ----------------------------------------------------------------------------- actions
+function formRows(fd) {
+  const rows = {};
+  for (const [k, v] of fd.entries()) { const m = k.match(/^items\[(\d+)\]\[(\w+)\]$/); if (m) (rows[m[1]] ||= {})[m[2]] = v; }
+  return Object.keys(rows).sort((a, b) => a - b).map((k) => { const r = rows[k]; return { ...r, include_in_invoice: r.include_in_invoice === 'on', confirmed: r.confirmed === 'on', delete: r.delete === 'on' }; });
+}
+
+async function generateDocument(shipmentId, docType, paper) {
+  busy(true, '書類を作成中…');
+  try {
+    const version = await M.nextVersion(shipmentId, docType);
+    const data = await M.buildInvoiceData(shipmentId, version);
+    const safe = data.shipment_code.replace(/[^A-Za-z0-9_-]/g, '_');
+    const draft = data.is_draft ? '_DRAFT' : '';
+    let bytes, filename, mime;
+    if (docType === 'excel') { bytes = buildWorkbook(data); filename = `${safe}_documents_v${version}${draft}.xlsx`; mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'; }
+    else if (docType === 'commercial_invoice') { bytes = await renderCommercialInvoice(data, paper); filename = `${safe}_commercial_invoice_v${version}_${paper}${draft}.pdf`; mime = 'application/pdf'; }
+    else { bytes = await renderPackingList(data, paper); filename = `${safe}_packing_list_v${version}_${paper}${draft}.pdf`; mime = 'application/pdf'; }
+    const summary = data.totals.map((t) => `${t.currency} ${fmt(t.amount, t.currency)}`).join(', ') || 'no lines';
+    const rec = { id: db.newId(), shipment_id: shipmentId, doc_type: docType, version, paper: docType === 'excel' ? '' : paper, filename, mime, bytes: bytes instanceof Uint8Array ? bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) : bytes, is_draft: data.is_draft, summary, created_at: db.now() };
+    await db.put(db.FILE_STORE, rec);
+    busy(false);
+    const how = await shareOrDownload(rec.bytes, filename, mime);
+    return { rec, how };
+  } finally { busy(false); }
+}
+
+async function handleSubmit(e) {
+  const form = e.target.closest('form[data-action]'); if (!form) return;
+  e.preventDefault();
+  if (form.dataset.confirm && !confirm(form.dataset.confirm)) return;
+  const fd = new FormData(form); const action = form.dataset.action;
+  const submitter = e.submitter; const btnAction = submitter && submitter.name === 'action' ? submitter.value : null;
+  const hash = location.hash;
+  const sid = (hash.match(/#\/shipments\/([^/]+)/) || [])[1];
+  const rid = (hash.match(/#\/receipts\/([^/]+)/) || [])[1];
+  try {
+    switch (action) {
+      case 'shipment-create': { const s = await M.createShipment({ code: fd.get('code').trim(), origin_country: fd.get('origin_country'), title: fd.get('title').trim(), notes: fd.get('notes').trim() }); go(`#/shipments/${s.id}`, '案件を作成しました。次に領収書を追加してください。'); break; }
+      case 'shipment-save': { const patch = {}; for (const k of ['title', 'origin_country', 'destination_country', 'status', 'shipping_method', 'incoterm', 'exporter_name', 'exporter_address', 'exporter_contact', 'carrier', 'tracking_no', 'ship_date', 'invoice_no', 'invoice_date', 'notes']) patch[k] = (fd.get(k) || '').trim();
+        patch.incoterm_confirmed = fd.get('incoterm_confirmed') === 'on' && !!patch.incoterm; await M.updateShipment(sid, patch); go(`#/shipments/${sid}`, '案件情報を保存しました'); break; }
+      case 'shipment-delete': { if (fd.get('confirm') !== 'DELETE') { toast('削除するには DELETE と入力してください', 'error'); return; } await M.deleteShipment(sid); go('#/', '案件を削除しました'); break; }
+      case 'package-save': { await M.savePackage(sid, Object.fromEntries(fd.entries())); go(`#/shipments/${sid}`, '梱包情報を保存しました'); break; }
+      case 'doc-generate': { const { rec, how } = await generateDocument(sid, fd.get('doc_type'), fd.get('paper')); go(`#/shipments/${sid}`, `${M.DOC_TYPES[rec.doc_type]} Rev.${rec.version} を作成しました${rec.is_draft ? ' ※未確認事項があるため DRAFT 表示です' : ''}${how === 'downloaded' ? ' (ダウンロードしました)' : ''}`); break; }
+      case 'receipt-paste': { const text = fd.get('text'); if (!text.trim()) { toast('貼り付けるテキストが空です', 'error'); return; }
+        try { const r = await M.createReceiptFromText(sid, text); const n = (await db.byIndex('items', 'receipt_id', r.id)).filter((i) => i.include_in_invoice).length; go(`#/receipts/${r.id}`, n ? `テキストから ${n} 行の明細を作成しました。原本と照合してください。` : '金額付きの行が見つかりませんでした。明細を手入力してください。', n ? 'info' : 'error'); }
+        catch (err) { if (err.duplicate) go(`#/receipts/${err.duplicate.id}`, '同じ内容のテキストは既に登録されています (重複登録を防ぎました)。', 'error'); else throw err; } break; }
+      case 'receipt-reparse': { const text = fd.get('text'); if (!text.trim()) { toast('貼り付けるテキストが空です', 'error'); return; }
+        const { parseReceiptText, fingerprint } = await import('./textparse.js'); const r = await db.get('receipts', rid);
+        await db.put('receipts', { ...r, raw_text: text, fingerprint: await fingerprint(text), source: 'paste' }); await M.applyParsed(rid, parseReceiptText(text)); go(`#/receipts/${rid}`, '明細を作成しました。原本と照合してください。'); break; }
+      case 'receipt-save': { const fields = {}; for (const k of ['store_name', 'store_country', 'purchase_date', 'currency', 'receipt_number', 'subtotal', 'tax', 'total', 'notes']) fields[k] = (fd.get(k) || '').trim();
+        const r = await M.saveReceipt(rid, fields, formRows(fd), { confirm: btnAction === 'confirm' });
+        if (btnAction === 'confirm') go(`#/shipments/${r.shipment_id}`, '領収書を確認済みにしました'); else go(`#/receipts/${rid}`, '保存しました'); break; }
+      case 'receipt-move': { await M.moveReceipt(rid, fd.get('shipment_id')); go(`#/receipts/${rid}`, '別の案件に移動しました'); break; }
+      case 'store-rename': { const old = form.dataset.old; const name = fd.get('name').trim(); const country = fd.get('country');
+        const rs = (await db.all('receipts')).filter((r) => (r.store_name || '') === old); await db.putMany('receipts', rs.map((r) => ({ ...r, store_name: name, store_country: country }))); go('#/stores', `${rs.length} 件の領収書の店舗を更新しました`); break; }
+      case 'settings-save': { const st = await M.getSettings(); st.importer = { ...st.importer, name: fd.get('name').trim(), name_ja: fd.get('name_ja').trim(), address_lines: fd.get('address_lines').split(/\r?\n/).map((x) => x.trim()).filter(Boolean), phone: fd.get('phone').trim(), mobile: fd.get('mobile').trim(), email: fd.get('email').trim(), contact_person: fd.get('contact_person').trim() };
+        st.shipping_method = fd.get('shipping_method').trim(); st.duties_text = fd.get('duties_text').trim(); await M.saveSettings(st); go('#/settings', '設定を保存しました'); break; }
+      default: break;
+    }
+  } catch (err) { console.error(err); toast(err.message || String(err), 'error', 6000); }
+}
+
+async function handleClick(e) {
+  const el = e.target.closest('[data-action]'); if (!el || el.tagName === 'FORM') return;
+  if (el.closest('form') && el.type === 'submit') return; // handled by submit
+  e.preventDefault();
+  if (el.dataset.confirm && !confirm(el.dataset.confirm)) return;
+  const hash = location.hash; const sid = (hash.match(/#\/shipments\/([^/]+)/) || [])[1]; const rid = (hash.match(/#\/receipts\/([^/]+)/) || [])[1];
+  try {
+    switch (el.dataset.action) {
+      case 'resolve-issue': await M.resolveIssue(el.dataset.id); route(); break;
+      case 'package-delete': if (confirm('この梱包を削除しますか?')) { await M.deletePackage(el.dataset.id); route(); } break;
+      case 'receipt-manual': { const r = await M.createReceipt(sid, { source: 'manual' }); go(`#/receipts/${r.id}`, '空の領収書を作りました。情報と明細を入力してください。'); break; }
+      case 'receipt-delete': { const r = await db.get('receipts', rid); await M.deleteReceipt(rid); go(`#/shipments/${r.shipment_id}`, '領収書を削除しました'); break; }
+      case 'doc-open': { const d = await db.get(db.FILE_STORE, el.dataset.id); await shareOrDownload(d.bytes, d.filename, d.mime); break; }
+      case 'backup-export': { const b = await exportBackup(); const name = `forest-invoice-backup-${b.exported_at.slice(0, 10)}.json`; await shareOrDownload(new TextEncoder().encode(JSON.stringify(b, null, 1)), name, 'application/json'); break; }
+      case 'backup-import': { const f = $('#backup-file').files[0]; if (!f) { toast('ファイルを選んでください', 'error'); return; } const res = await importBackup(JSON.parse(await f.text()), { mode: el.dataset.mode }); go('#/', `バックアップを取り込みました (案件 ${res.counts.shipments} / 領収書 ${res.counts.receipts})`); break; }
+      case 'settings-import': { const f = $('#settings-file').files[0]; if (!f) { toast('ファイルを選んでください', 'error'); return; } await importSettings(JSON.parse(await f.text())); go('#/settings', '設定を取り込みました'); break; }
+      case 'wipe': await db.clearAll(); go('#/', 'すべてのデータを削除しました'); break;
+      default: break;
+    }
+  } catch (err) { console.error(err); toast(err.message || String(err), 'error', 6000); }
+}
+
+// ----------------------------------------------------------------------------- router
+async function route() {
+  const hash = location.hash || '#/';
+  const p = hash.slice(2).split('/').filter(Boolean);
+  try {
+    if (!p.length) return await viewHome();
+    if (p[0] === 'shipments' && p[1] === 'new') return await viewShipmentNew();
+    if (p[0] === 'shipments' && p[2] === 'edit') return await viewShipmentEdit(p[1]);
+    if (p[0] === 'shipments' && p[2] === 'receipts' && p[3] === 'new') return await viewReceiptNew(p[1]);
+    if (p[0] === 'shipments' && p[1]) return await viewShipment(p[1]);
+    if (p[0] === 'receipts' && p[1]) return await viewReceipt(p[1]);
+    if (p[0] === 'stores') return await viewStores();
+    if (p[0] === 'settings') return await viewSettings();
+    render('<div class="card">ページが見つかりません <a href="#/">案件一覧へ</a></div>');
+  } catch (err) { console.error(err); render(`<div class="flash error">エラー: ${h(err.message || err)}</div>`); }
+}
+
+window.addEventListener('hashchange', route);
+document.addEventListener('submit', handleSubmit);
+document.addEventListener('click', handleClick);
+window.addEventListener('load', async () => {
+  if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  await db.requestPersistence();
+  route();
+});
