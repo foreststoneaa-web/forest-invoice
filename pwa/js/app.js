@@ -8,7 +8,7 @@ import { exportBackup, importBackup, importSettings, shareOrDownload, downloadBl
 import { recognizeMany, langsFor } from './ocr.js';
 import { readReceipt, readBusinessCard, suggestHsCodes, testKey, AI_MODEL } from './ai.js';
 
-export const APP_VERSION = '1.8.1';
+export const APP_VERSION = '1.8.2';
 const $ = (sel, root = document) => root.querySelector(sel);
 const h = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const val = (s) => h(s ?? '');
@@ -205,7 +205,7 @@ async function viewShipmentEdit(id) {
     <label>発送方法</label><input type="text" name="shipping_method" value="${val(s.shipping_method || 'Door-to-Door')}">
     <label class="req">Incoterms</label><select name="incoterm" data-req><option value="">— 未確認 —</option>${M.INCOTERMS.map((t) => `<option value="${t}" ${t === s.incoterm ? 'selected' : ''}>${t}</option>`).join('')}</select>
     <label class="check req"><input type="checkbox" name="incoterm_confirmed" data-req ${s.incoterm_confirmed ? 'checked' : ''}> 運送会社・発送者と貿易条件を確認した</label>
-    <p class="muted small">新しい案件には DAP が最初から入っています。会社ルール: 関税・輸入消費税は日本側 (輸入者) 負担。この場合は通常 <strong>DAP</strong> (送料は発送側、関税・税は受取側 = FOREST.inc) です。発送会社が「関税込みで請求する」契約なら DDP。迷ったら運送会社に「DAP でよいか」を確認してチェックを入れてください。</p></div>
+    <p class="muted small">新しい案件には DAP が「確認済み」で最初から入っています。運送会社から別の条件を言われたときだけ変えてください。会社ルール: 関税・輸入消費税は日本側 (輸入者) 負担。この場合は通常 <strong>DAP</strong> (送料は発送側、関税・税は受取側 = FOREST.inc) です。発送会社が「関税込みで請求する」契約なら DDP。迷ったら運送会社に「DAP でよいか」を確認してチェックを入れてください。</p></div>
   <div class="card"><h2 style="margin-top:0">発送者 (Shipper / Exporter)</h2>
     <p class="muted small">荷物を発送会社に渡す側です。ご自身で持ち込む場合は担当者名 + FOREST.inc と、現地で荷物を引き渡す住所 (フォワーダーや滞在先)。フォワーダーが輸出者になる場合はその会社名・住所。</p>
     ${st.ai_api_key ? `<label class="btn secondary block"><input type="file" accept="image/*" data-card hidden>📇 名刺を撮って発送者に入力 (AI)</label><div class="progress" data-card-progress><span class="spinner"></span><span>読み取り中…</span></div>` : '<p class="muted small">設定で AI 読み取りを有効にすると、名刺の写真から発送者欄を埋められます。</p>'}
