@@ -6,9 +6,9 @@ import { renderCommercialInvoice, renderPackingList } from './pdf.js';
 import { buildWorkbook } from './excel.js';
 import { exportBackup, importBackup, importSettings, shareOrDownload, downloadBlob } from './backup.js';
 import { recognizeMany, langsFor } from './ocr.js';
-import { readReceipt, readBusinessCard, testKey, AI_MODEL } from './ai.js';
+import { readReceipt, readBusinessCard, suggestHsCodes, testKey, AI_MODEL } from './ai.js';
 
-export const APP_VERSION = '1.6.0';
+export const APP_VERSION = '1.7.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const h = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const val = (s) => h(s ?? '');
@@ -281,19 +281,23 @@ async function viewReceipt(id) {
       <div><label>単位</label><input type="text" name="items[${idx}][unit]" value="${val(it.unit)}" placeholder="pcs"></div>
       <div><label>箱番号</label><input type="number" name="items[${idx}][package_no]" value="${val(it.package_no)}" min="1"></div>
       <div><label>HS コード (任意)</label><input type="text" name="items[${idx}][hs_code]" value="${val(it.hs_code)}"></div></div>
-    ${it.notes ? `<div class="small muted" style="margin-top:6px">メモ: ${h(it.notes)}</div>` : ''}<input type="hidden" name="items[${idx}][notes]" value="${val(it.notes)}">
+    ${it.notes ? `<div class="small muted" style="margin-top:6px">メモ: ${h(it.notes)}</div>` : ''}<input type="hidden" name="items[${idx}][notes]" value="${val(it.notes)}"><input type="hidden" name="items[${idx}][hs_note]" value="${val(it.hs_note)}">
     <div class="row" style="flex-wrap:wrap"><label class="check"><input type="checkbox" name="items[${idx}][include_in_invoice]" ${it.include_in_invoice ? 'checked' : ''}> インボイスに含める</label>
       <label class="check"><input type="checkbox" name="items[${idx}][confirmed]" ${it.confirmed ? 'checked' : ''}> 原本と照合した</label><label class="check"><input type="checkbox" name="items[${idx}][delete]"> 削除</label></div></div>`;
   const inc = items.filter((it) => it.include_in_invoice);
   const quick = inc.length ? `<div class="card" id="quick">
     <strong>✅ かんたん確認</strong> <span class="muted small">数量と金額だけ紙と見比べて、合っていれば OK。ほかは触らなくて構いません。</span>
-    <table class="quick"><tr><th>品名</th><th class="num">数量</th><th class="num">金額</th></tr>
-      ${inc.map((it, i) => `<tr><td>${h(it.description_en || it.description_raw)}</td>
+    <table class="quick"><tr><th>品名</th><th class="num">数量</th><th class="num">金額</th><th>HS</th></tr>
+      ${inc.map((it, i) => `<tr><td>${h(it.description_en || it.description_raw)}${it.hs_note ? `<div class="small muted">${h(it.hs_note)}</div>` : ''}</td>
         <td class="num"><input type="text" inputmode="decimal" class="mini ${it.qty ? '' : 'is-empty'}" value="${val(it.qty)}" data-mirror="items[${items.indexOf(it)}][qty]" placeholder="数"></td>
-        <td class="num"><input type="text" inputmode="decimal" class="mini ${it.amount ? '' : 'is-empty'}" value="${val(it.amount)}" data-mirror="items[${items.indexOf(it)}][amount]" placeholder="金額"></td></tr>`).join('')}
+        <td class="num"><input type="text" inputmode="decimal" class="mini ${it.amount ? '' : 'is-empty'}" value="${val(it.amount)}" data-mirror="items[${items.indexOf(it)}][amount]" placeholder="金額"></td>
+        <td><input type="text" class="mini hs" value="${val(it.hs_code)}" data-mirror="items[${items.indexOf(it)}][hs_code]" placeholder="任意"></td></tr>`).join('')}
       <tr><td><strong>合計</strong> <span class="muted small">${r.total ? `伝票: ${fmt(r.total, r.currency)}` : '伝票に合計なし'}</span></td><td></td><td class="num"><strong id="quick-sum">—</strong> <span id="quick-ok"></span></td></tr></table>
     <div class="row small" style="margin-top:6px;flex-wrap:wrap"><span>通貨: <strong>${h(r.currency) || '未設定'}</strong>${r.currency_auto ? ' <span class="muted">(案件の国から自動)</span>' : ''}</span>
       <span>· 日付: <strong>${h(r.purchase_date) || (r.purchase_date_raw ? `読めず (${h(r.purchase_date_raw)})` : '不明')}</strong></span><span>· 店: <strong>${h(r.store_name) || '不明'}</strong></span></div>
+    ${st.ai_api_key ? `<div class="actions"><button type="button" class="secondary small" data-hs="text">🔎 HS コードを AI に提案させる</button><label class="btn secondary small"><input type="file" accept="image/*" multiple data-hs="photo" hidden>📷 商品を撮って HS コード</label></div>
+    <div class="progress" data-hs-progress><span class="spinner"></span><span>判定中…</span></div>
+    <p class="muted small" style="margin:0 0 6px">HS コードは任意です (発送会社・通関業者が最終決定します)。AI の提案は「候補」なので、理由を読んで納得したら残してください。</p>` : ''}
     <div class="actions"><button type="submit" name="action" value="confirm" form="receipt-form" class="block">✅ これで OK (確認済みにして案件へ戻る)</button></div>
     <p class="muted small" style="margin:0">日付や店名を直したいときは下の欄で。赤い欄は空欄です。</p></div>` : '';
   render(`
@@ -346,6 +350,26 @@ async function viewReceipt(id) {
     el.addEventListener('input', () => { const target = document.querySelector(`[name="${el.dataset.mirror}"]`); if (target) { target.value = el.value; target.dispatchEvent(new Event('input')); } el.classList.toggle('is-empty', !el.value.trim()); recalc(); });
   });
   recalc();
+  const runHs = async (photos) => {
+    const prog = $('[data-hs-progress]'); const label = prog.querySelector('span:last-child'); prog.classList.add('show');
+    try {
+      const res = await suggestHsCodes(st.ai_api_key, inc.map((it) => ({ id: it.id, description_en: it.description_en, description_raw: it.description_raw, unit: it.unit })), { photos, onProgress: (m) => { label.textContent = m; } });
+      const byId = Object.fromEntries(res.items.map((x) => [x.id, x]));
+      const updates = [];
+      for (const it of inc) {
+        const x = byId[it.id]; if (!x || !x.hs6) continue;
+        const conf = { high: '高', medium: '中', low: '低' }[x.confidence] || x.confidence;
+        const note = `HS 候補 ${x.hs6} (${x.heading}) 確度:${conf} — ${x.reason_ja}${x.question_ja ? ' ／ 確認: ' + x.question_ja : ''}`;
+        updates.push({ ...it, hs_code: x.hs6, hs_note: note });
+      }
+      if (updates.length) await db.putMany('items', updates);
+      flash = { msg: `HS コードの候補を ${updates.length} 行に入れました${res.cost_usd != null ? ` (約 $${res.cost_usd.toFixed(3)})` : ''}。理由を確認して「これで OK」。`, kind: 'info' };
+      route();
+    } catch (err) { console.error(err); toast(err.message || String(err), 'error', 7000); }
+    finally { prog.classList.remove('show'); }
+  };
+  const hsText = $('[data-hs="text"]'); if (hsText) hsText.addEventListener('click', () => runHs([]));
+  const hsPhoto = $('[data-hs="photo"]'); if (hsPhoto) hsPhoto.addEventListener('change', () => { const files = Array.from(hsPhoto.files || []); if (files.length) runHs(files); hsPhoto.value = ''; });
   wireAi(async (res) => {
     if (items.length && !confirm('現在の明細を AI の読み取り結果で置き換えます。よろしいですか?')) return;
     await db.put('receipts', { ...(await db.get('receipts', id)), source: 'ai', extraction_json: res.raw, extraction_model: res.model, cost_usd: res.cost_usd });

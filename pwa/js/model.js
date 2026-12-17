@@ -204,7 +204,7 @@ export async function saveReceipt(receiptId, fields, itemRows, { confirm = false
     const base = byId[row.id] || { id: db.newId(), receipt_id: receiptId, created_at: db.now() };
     keep.push({ ...base, line_no: n, description_raw: desc, description_en: (row.description_en || '').trim(), qty: (row.qty || '').trim(), unit: (row.unit || '').trim(),
       unit_price: (row.unit_price || '').trim(), amount: (row.amount || '').trim(), hs_code: (row.hs_code || '').trim(), package_no: (row.package_no || '').trim(),
-      include_in_invoice: !!row.include_in_invoice, confirmed: confirm ? !!row.include_in_invoice || !!row.confirmed : !!row.confirmed, notes: row.notes || '' });
+      include_in_invoice: !!row.include_in_invoice, confirmed: confirm ? !!row.include_in_invoice || !!row.confirmed : !!row.confirmed, notes: row.notes || '', hs_note: row.hs_note !== undefined ? row.hs_note : (base.hs_note || '') });
   }
   const keepIds = new Set(keep.map((i) => i.id));
   await db.delMany('items', existing.filter((i) => !keepIds.has(i.id)).map((i) => i.id));

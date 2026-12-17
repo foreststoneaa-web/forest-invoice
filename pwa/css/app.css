@@ -102,3 +102,4 @@ textarea.paste { font-family: ui-monospace, Menlo, monospace; font-size: 14px; m
 
 table.quick td, table.quick th { padding: 6px 4px; }
 table.quick input.mini { width: 84px; min-height: 36px; padding: 6px 8px; font-size: 16px; text-align: right; }
+table.quick input.mini.hs { width: 78px; text-align: left; }

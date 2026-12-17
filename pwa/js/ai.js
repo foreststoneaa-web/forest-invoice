@@ -161,3 +161,43 @@ export async function readBusinessCard(apiKey, files, { onProgress } = {}) {
   const t = (v) => String(v || '').trim();
   return { company: t(card.company), person: t(card.person), title: t(card.title), address_lines: (card.address_lines || []).map(t).filter(Boolean), phone: t(card.phone), email: t(card.email), website: t(card.website), notes: t(card.notes), cost_usd: estimateCostUsd(res.usage) };
 }
+
+
+// HS code suggestions (6-digit, international part). Always a proposal: the forwarder /
+// customs broker assigns the final national code. Product photos improve the result.
+export const HS_SCHEMA = {
+  type: 'object', additionalProperties: false,
+  properties: { items: { type: 'array', items: {
+    type: 'object', additionalProperties: false,
+    properties: { id: { type: 'string' }, hs6: { type: 'string' }, heading: { type: 'string' }, confidence: { type: 'string' }, reason_ja: { type: 'string' }, question_ja: { type: 'string' } },
+    required: ['id', 'hs6', 'heading', 'confidence', 'reason_ja', 'question_ja'],
+  } } },
+  required: ['items'],
+};
+const HS_PROMPT = `You classify goods for a Japanese importer's commercial invoice using the Harmonized System (HS 2022).
+For each item give the most likely 6-digit HS code (format "1234.56"), the heading text in English, confidence ("high", "medium" or "low"), a one-sentence reason in Japanese, and - when the classification depends on a fact you cannot see (material, whether worked/unworked, intended use) - the question to ask the operator in Japanese (otherwise ""). Use the product photos when given: they show the actual goods. Never invent facts about the goods; if two headings are plausible, pick the more likely one and say so in reason_ja with the alternative code. Return every item id you were given.`;
+
+export async function suggestHsCodes(apiKey, items, { photos = [], onProgress } = {}) {
+  if (!apiKey) throw new AiError('API キーが設定されていません (設定画面)。');
+  if (!items.length) throw new AiError('明細がありません。');
+  onProgress && onProgress(photos.length ? '写真を準備中…' : 'AI が HS コードを検討中…');
+  const images = [];
+  for (const f of photos) images.push(await imageToBase64(f, 1568));
+  onProgress && onProgress('AI が HS コードを検討中… (10〜30 秒)');
+  const list = items.map((it) => `- id=${it.id}: ${it.description_en || ''}${it.description_raw && it.description_raw !== it.description_en ? ` (as printed: ${it.description_raw})` : ''}${it.unit ? ` [unit: ${it.unit}]` : ''}`).join('\n');
+  const body = {
+    model: AI_MODEL, max_tokens: 8000,
+    system: [{ type: 'text', text: HS_PROMPT }],
+    messages: [{ role: 'user', content: [...images.map((data) => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } })),
+      { type: 'text', text: `Items bought abroad for import into Japan:\n${list}\n\nReturn the HS classification for each id.` }] }],
+    output_config: { effort: 'high', format: { type: 'json_schema', schema: HS_SCHEMA } },
+    fallbacks: 'default',
+  };
+  const res = await call(apiKey, body);
+  if (res.stop_reason === 'refusal') throw new AiError('この内容は判定を断られました。');
+  const text = (res.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
+  let out;
+  try { out = JSON.parse(text); } catch { throw new AiError('判定結果を解釈できませんでした。'); }
+  const t = (v) => String(v || '').trim();
+  return { items: (out.items || []).map((x) => ({ id: t(x.id), hs6: t(x.hs6), heading: t(x.heading), confidence: t(x.confidence), reason_ja: t(x.reason_ja), question_ja: t(x.question_ja) })), cost_usd: estimateCostUsd(res.usage) };
+}

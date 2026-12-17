@@ -1,7 +1,7 @@
 // Service worker: app files are fetched network-first (updates show up on the next
 // open), with the cache as the offline fallback. Big files (libraries, fonts, OCR
 // data) are cache-first because they rarely change. Bump VERSION on each release.
-const VERSION = 'v12';
+const VERSION = 'v13';
 const CACHE = 'forest-pwa-' + VERSION;
 const PRECACHE = ['./', './index.html', './manifest.webmanifest', './css/app.css',
   './js/app.js', './js/ocr.js', './js/ai.js', './js/db.js', './js/model.js', './js/money.js', './js/textparse.js', './js/pdf.js', './js/excel.js', './js/backup.js',
