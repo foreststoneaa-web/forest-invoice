@@ -1,0 +1,117 @@
+// Pay-per-use receipt reading with the Claude API, called directly from the
+// device (raw HTTPS: this app has no build step or server). The key is stored
+// on this phone only. Same rules as the server edition: transcribe what is
+// printed, never infer; doubtful points go to unclear_points.
+export const AI_MODEL = 'claude-opus-5-5';
+const API_URL = 'https://api.anthropic.com/v1/messages';
+const PRICE_IN = 4 / 1e6, PRICE_OUT = 20 / 1e6; // USD per token (Claude Opus 5.5)
+
+export const SYSTEM_PROMPT = `You transcribe purchase receipts, store invoices, handwritten sales slips and order confirmations for an import bookkeeping system.
+
+Rules:
+- Transcribe only what is printed or written in the image. Never infer, estimate, round, or fill in a value that is not visible. Use null for anything not shown.
+- Keep product descriptions in the original language exactly as written (abbreviations included). Provide description_en as a faithful English rendering when you can; otherwise null.
+- A line is a product only if it represents merchandise. Tax, fees, discounts, deposits, tips, subtotals and totals are not products (is_product=false) but should still be listed so the operator can see them.
+- If quantity is not shown on a line, quantity is null even if it is probably 1. Quantity words like "6 PC" or "1 BOX" count as quantity with unit.
+- Do not derive country or currency from assumptions. Report them only when the receipt itself shows them (a "$" sign alone is not enough for USD).
+- Dates: give purchase_date as YYYY-MM-DD only when the written date is unambiguous; otherwise null and put the written text in purchase_date_raw.
+- List every uncertainty (unclear handwriting, crossed-out numbers, cut-off lines, several possible readings) in unclear_points in short English sentences.
+- If several images are given they are pages/parts of the same receipt; merge them into one result without duplicating lines that overlap.
+- If the image is not a receipt, set is_receipt=false and explain in unclear_points.`;
+
+const ITEM_SCHEMA = {
+  type: 'object', additionalProperties: false,
+  properties: {
+    description: { type: 'string' }, description_en: { type: ['string', 'null'] }, quantity: { type: ['string', 'null'] }, unit: { type: ['string', 'null'] },
+    unit_price: { type: ['string', 'null'] }, amount: { type: ['string', 'null'] }, is_product: { type: 'boolean' }, notes: { type: ['string', 'null'] },
+  },
+  required: ['description', 'description_en', 'quantity', 'unit', 'unit_price', 'amount', 'is_product', 'notes'],
+};
+export const RECEIPT_SCHEMA = {
+  type: 'object', additionalProperties: false,
+  properties: {
+    is_receipt: { type: 'boolean' }, language: { type: ['string', 'null'] }, store_name: { type: ['string', 'null'] }, store_address: { type: ['string', 'null'] },
+    country: { type: ['string', 'null'] }, purchase_date: { type: ['string', 'null'] }, purchase_date_raw: { type: ['string', 'null'] }, currency: { type: ['string', 'null'] },
+    receipt_number: { type: ['string', 'null'] }, subtotal: { type: ['string', 'null'] }, tax: { type: ['string', 'null'] }, total: { type: ['string', 'null'] },
+    payment_method: { type: ['string', 'null'] }, items: { type: 'array', items: ITEM_SCHEMA }, unclear_points: { type: 'array', items: { type: 'string' } },
+  },
+  required: ['is_receipt', 'language', 'store_name', 'store_address', 'country', 'purchase_date', 'purchase_date_raw', 'currency', 'receipt_number', 'subtotal', 'tax', 'total', 'payment_method', 'items', 'unclear_points'],
+};
+
+export class AiError extends Error {}
+
+// Photo -> JPEG base64 (EXIF orientation honoured, long edge capped, size capped).
+export async function imageToBase64(file, maxEdge = 1568) {
+  const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  const scale = Math.min(1, maxEdge / Math.max(bmp.width, bmp.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(bmp.width * scale)); canvas.height = Math.max(1, Math.round(bmp.height * scale));
+  canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height); bmp.close && bmp.close();
+  let quality = 0.88, dataUrl;
+  do { dataUrl = canvas.toDataURL('image/jpeg', quality); quality -= 0.12; } while (dataUrl.length > 4.5 * 1024 * 1024 && quality > 0.4);
+  return dataUrl.split(',')[1];
+}
+
+export function buildRequest(images64, { model = AI_MODEL } = {}) {
+  return {
+    model, max_tokens: 16000,
+    system: [{ type: 'text', text: SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } }],
+    messages: [{ role: 'user', content: [
+      ...images64.map((data) => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } })),
+      { type: 'text', text: 'Transcribe this receipt into the required JSON structure.' },
+    ] }],
+    output_config: { effort: 'high', format: { type: 'json_schema', schema: RECEIPT_SCHEMA } },
+    fallbacks: 'default',
+  };
+}
+
+export function estimateCostUsd(usage) {
+  if (!usage) return null;
+  const inTok = (usage.input_tokens || 0) + (usage.cache_creation_input_tokens || 0) + (usage.cache_read_input_tokens || 0);
+  return inTok * PRICE_IN + (usage.output_tokens || 0) * PRICE_OUT;
+}
+
+async function call(apiKey, body) {
+  let res;
+  try {
+    res = await fetch(API_URL, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2026-10-21',
+        'anthropic-beta': 'server-side-fallback-2026-07-01', 'anthropic-dangerous-direct-browser-access': 'true',
+      },
+      body: JSON.stringify(body),
+    });
+  } catch (e) { throw new AiError('通信できませんでした (電波状況を確認してください)。'); }
+  if (!res.ok) {
+    let msg = `API エラー ${res.status}`;
+    try { const j = await res.json(); if (j.error && j.error.message) msg += `: ${j.error.message}`; } catch { /* ignore */ }
+    if (res.status === 401) msg = 'API キーが無効です。設定画面で確認してください。';
+    else if (res.status === 400 && /credit balance/i.test(msg)) msg = 'API のクレジット残高が足りません。platform.claude.com の Billing で追加してください。';
+    else if (res.status === 429) msg = '読み取りの回数制限に達しました。1 分ほど待ってからもう一度。';
+    else if (res.status === 529 || res.status >= 500) msg = 'Claude 側が混み合っています。少し待ってからもう一度。';
+    throw new AiError(msg);
+  }
+  return res.json();
+}
+
+export async function readReceipt(apiKey, files, { onProgress } = {}) {
+  if (!apiKey) throw new AiError('API キーが設定されていません (設定画面)。');
+  onProgress && onProgress('写真を準備中…');
+  const images = [];
+  for (const f of files) images.push(await imageToBase64(f));
+  onProgress && onProgress('AI が読み取り中… (10〜40 秒)');
+  const res = await call(apiKey, buildRequest(images));
+  if (res.stop_reason === 'refusal') throw new AiError('この画像は読み取りを断られました' + (res.stop_details && res.stop_details.explanation ? `: ${res.stop_details.explanation}` : '。'));
+  if (res.stop_reason === 'max_tokens') throw new AiError('出力が長すぎて途中で切れました。写真を分けて試してください。');
+  const text = (res.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
+  let parsed;
+  try { parsed = JSON.parse(text); } catch { throw new AiError('読み取り結果を解釈できませんでした。もう一度試してください。'); }
+  return { parsed, usage: res.usage, model: res.model || AI_MODEL, cost_usd: estimateCostUsd(res.usage), raw: text };
+}
+
+// Cheapest possible check that the key works (a few tokens).
+export async function testKey(apiKey) {
+  const res = await call(apiKey, { model: AI_MODEL, max_tokens: 16, messages: [{ role: 'user', content: 'Reply with OK.' }] });
+  return { ok: true, model: res.model, cost_usd: estimateCostUsd(res.usage) };
+}

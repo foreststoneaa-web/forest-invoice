@@ -5,6 +5,8 @@ export const BACKUP_VERSION = 1;
 
 export async function exportBackup() {
   const data = await db.dump();
+  // the API key stays on the device: never put it in a backup file
+  data.settings = (data.settings || []).map((s) => ({ ...s, ai_api_key: '' }));
   return { app: 'forest-invoice', version: BACKUP_VERSION, exported_at: new Date().toISOString(), data };
 }
 

@@ -6,8 +6,9 @@ import { renderCommercialInvoice, renderPackingList } from './pdf.js';
 import { buildWorkbook } from './excel.js';
 import { exportBackup, importBackup, importSettings, shareOrDownload, downloadBlob } from './backup.js';
 import { recognizeMany, langsFor } from './ocr.js';
+import { readReceipt, testKey, AI_MODEL } from './ai.js';
 
-export const APP_VERSION = '1.2.0';
+export const APP_VERSION = '1.3.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const h = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const val = (s) => h(s ?? '');
@@ -40,6 +41,27 @@ const ocrBlock = (country, open = true) => `<details class="card" ${open ? 'open
   <label class="btn secondary block"><input type="file" accept="image/*" multiple data-ocr hidden>📷 撮影 / 写真を選ぶ</label>
   <div class="progress" data-ocr-progress><span class="spinner"></span><span>読み取り中…</span></div>
   <p class="muted small">読み取れた文字は貼り付け欄で直せます。読み終わったら「明細に変換」を押してください。</p></details>`;
+
+const aiBlock = (hasKey) => hasKey ? `<div class="card"><strong>🤖 AI で写真から読む (手書きも可・有料: 1 枚 数円〜十数円)</strong>
+  <p class="muted small">撮影するか写真を選ぶと、Claude が店名・日付・品名・数量・金額を読み取り、明細を作ります。長いレシートは複数枚をまとめて選択。書かれていない値は空欄のままです。</p>
+  <label class="btn block"><input type="file" accept="image/*" multiple data-ai hidden>🤖 撮影 / 写真を選んで AI 読み取り</label>
+  <div class="progress" data-ai-progress><span class="spinner"></span><span>読み取り中…</span></div></div>`
+  : `<a class="card link" href="#/settings"><strong>🤖 AI 読み取り (手書きも可) は未設定</strong><div class="muted small">設定画面で Claude API キーを入れると、写真を選ぶだけで読み取れます (使った分だけ課金、1 枚 数円〜)。</div></a>`;
+
+function wireAi(onResult) {
+  const input = $('[data-ai]'); if (!input) return;
+  input.addEventListener('change', async () => {
+    const files = Array.from(input.files || []); if (!files.length) return;
+    const prog = $('[data-ai-progress]'); const label = prog.querySelector('span:last-child'); prog.classList.add('show');
+    try {
+      const st = await M.getSettings();
+      const res = await readReceipt(st.ai_api_key, files, { onProgress: (m) => { label.textContent = m; } });
+      await onResult(res);
+    } catch (err) { console.error(err); toast(err.message || String(err), 'error', 7000); }
+    finally { prog.classList.remove('show'); input.value = ''; }
+  });
+}
+const costText = (usd) => usd == null ? '' : ` (今回の費用 約 $${usd.toFixed(3)})`;
 
 function wireClipboard() {
   document.querySelectorAll('[data-clip]').forEach((btn) => btn.addEventListener('click', async () => {
@@ -186,8 +208,9 @@ async function viewShipmentEdit(id) {
 
 async function viewReceiptNew(shipmentId) {
   const s = await db.get('shipments', shipmentId);
+  const st = await M.getSettings();
   setHeader(`領収書を追加 · ${s.code}`, `#/shipments/${shipmentId}`); setNav('home');
-  render(`<div class="card">
+  render(`${aiBlock(!!st.ai_api_key)}<div class="card">
     <strong>📋 iPhone の文字認識で読む (精度が高い・おすすめ)</strong>
     <ol class="small muted" style="padding-left:20px;margin:8px 0">
       <li>ショートカット「レシート読取」を実行して撮影 (設定方法は設定画面の「ショートカット」)。
@@ -201,12 +224,19 @@ async function viewReceiptNew(shipmentId) {
   <div class="card"><strong>✍️ 手入力で登録</strong><div class="muted small">文字認識が使えないレシートは、空の領収書を作って明細を手で入力します。</div>
     <div class="actions"><button class="secondary block" data-action="receipt-manual">空の領収書を作る</button></div></div>`);
   wireOcr(s.origin_country); wireClipboard();
+  wireAi(async (res) => {
+    const r = await M.createReceipt(shipmentId, { source: 'ai', extraction_json: res.raw, extraction_model: res.model, cost_usd: res.cost_usd });
+    await M.applyParsed(r.id, res.parsed);
+    const n = res.parsed.items.filter((i) => i.is_product).length;
+    go(`#/receipts/${r.id}`, `AI が ${n} 行の明細を読み取りました${costText(res.cost_usd)}。原本と照合してください。`);
+  });
 }
 
 async function viewReceipt(id) {
   const r = await db.get('receipts', id);
   if (!r) return render('<div class="card">領収書が見つかりません</div>');
   const s = await db.get('shipments', r.shipment_id);
+  const st = await M.getSettings();
   setHeader(`領収書 · ${s.code}`, `#/shipments/${r.shipment_id}`); setNav('home');
   const [items, issues, packages, ships] = await Promise.all([db.byIndex('items', 'receipt_id', id), db.byIndex('issues', 'receipt_id', id), M.listPackages(r.shipment_id), db.all('shipments')]);
   items.sort((a, b) => a.line_no - b.line_no);
@@ -227,6 +257,9 @@ async function viewReceipt(id) {
   render(`
   ${items.length ? '' : '<div class="flash">明細はまだありません。下の貼り付け欄か「明細を手入力で追加」で登録してください。</div>'}
   ${r.source === 'paste' ? '<p class="muted small">この明細は貼り付けたテキストから作成したものです (画像の読み取りではありません)。必ず原本と照合してください。</p>' : ''}
+  ${r.source === 'ai' ? `<p class="muted small">この明細は AI (${h(r.extraction_model || AI_MODEL)}) が写真から読み取ったものです${r.cost_usd != null ? ` · 費用 約 $${Number(r.cost_usd).toFixed(3)}` : ''}。必ず原本と照合してください。</p>` : ''}
+  ${st.ai_api_key ? `<details class="card" ${items.length ? '' : 'open'}><summary>🤖 AI で写真から読み直す (有料)</summary><p class="muted small">${items.length ? '現在の明細は置き換えられます。' : ''}長いレシートは複数枚を選択。</p>
+    <label class="btn block"><input type="file" accept="image/*" multiple data-ai hidden>🤖 撮影 / 写真を選んで AI 読み取り</label><div class="progress" data-ai-progress><span class="spinner"></span><span>読み取り中…</span></div></details>` : ''}
   ${ocrBlock(s.origin_country, !items.length)}
   <details class="card" ${items.length ? '' : 'open'}><summary>📋 レシートの文字を貼り付けて明細を作る</summary>
     <p class="muted small">カメラ/写真のテキスト認識 → すべて選択 → コピー → 下に貼り付け。${items.length ? '現在の明細は置き換えられます。' : ''}</p>
@@ -256,6 +289,12 @@ async function viewReceipt(id) {
     <button class="small danger" data-action="receipt-delete" data-confirm="この領収書と明細を削除します。よろしいですか?">領収書を削除</button>
     ${r.raw_text ? `<details style="margin-top:10px"><summary class="small">貼り付けた元テキスト</summary><pre class="small muted" style="white-space:pre-wrap">${h(r.raw_text)}</pre></details>` : ''}</details>`);
   wireOcr(s.origin_country); wireClipboard();
+  wireAi(async (res) => {
+    if (items.length && !confirm('現在の明細を AI の読み取り結果で置き換えます。よろしいですか?')) return;
+    await db.put('receipts', { ...(await db.get('receipts', id)), source: 'ai', extraction_json: res.raw, extraction_model: res.model, cost_usd: res.cost_usd });
+    await M.applyParsed(id, res.parsed);
+    go(`#/receipts/${id}`, `AI が ${res.parsed.items.filter((i) => i.is_product).length} 行の明細を読み取りました${costText(res.cost_usd)}。原本と照合してください。`);
+  });
   $('#add-item').addEventListener('click', () => {
     const list = $('#items'); const idx = list.querySelectorAll('.item').length;
     const div = document.createElement('div'); div.innerHTML = itemCard({ id: '', description_raw: '', description_en: '', qty: '', unit: '', unit_price: '', amount: '', hs_code: '', package_no: '', include_in_invoice: true, confirmed: false, notes: '' }, idx);
@@ -300,6 +339,16 @@ async function viewSettings() {
     <label>メール</label><input type="text" name="email" value="${val(imp.email)}"><label>担当者 (英語表記)</label><input type="text" name="contact_person" value="${val(imp.contact_person)}">
     <label>既定の発送方法</label><input type="text" name="shipping_method" value="${val(st.shipping_method)}"><label>関税・税の文言 (書類に印字)</label><input type="text" name="duties_text" value="${val(st.duties_text)}">
     <div class="actions"><button type="submit" class="block">保存</button></div></div></form>
+  <div class="card"><h2 style="margin-top:0">🤖 AI 読み取り (有料・使った分だけ)</h2>
+    <p class="muted small">Claude API キーを入れると、手書きやかすれたレシートも写真から読み取れます。費用は 1 枚あたり数円〜十数円 (写真の大きさと明細の量による) で、月額はありません。キーはこの iPhone の中にだけ保存されます。</p>
+    <details><summary class="small">API キーの取り方 (PC で 5 分)</summary><ol class="small" style="padding-left:20px">
+      <li>platform.claude.com を開き、アカウントを作る (claude.ai とは別の「開発者向け」アカウント)</li>
+      <li>左メニュー <strong>Billing</strong> でカードを登録し、前払いクレジットを入れる (まず $5〜10 で十分)</li>
+      <li>左メニュー <strong>API Keys</strong> → <strong>Create Key</strong> → 表示された <code>sk-ant-…</code> をコピー (この画面を閉じると二度と表示されません)</li>
+      <li>下の欄に貼り付けて保存 → 「接続テスト」</li></ol></details>
+    <form data-action="ai-save"><label>Claude API キー</label><input type="password" name="ai_api_key" value="${val(st.ai_api_key || '')}" autocomplete="off" placeholder="sk-ant-…">
+      <div class="actions"><button type="submit" class="secondary grow">保存</button><button type="button" class="secondary grow" data-action="ai-test">接続テスト</button>${st.ai_api_key ? '<button type="button" class="danger small" data-action="ai-clear">削除</button>' : ''}</div></form>
+    <p class="muted small">モデル: ${AI_MODEL}。使った量は platform.claude.com の Usage で確認できます。</p></div>
   <div class="card"><h2 style="margin-top:0">バックアップ</h2>
     <p class="muted small">データはこの iPhone の中だけにあります (案件 ${counts.shipments} / 領収書 ${counts.receipts} / 明細 ${counts.items})。機種変更や紛失に備えて、定期的に書き出して iCloud Drive などに保存してください。</p>
     <div class="actions"><button class="secondary grow" data-action="backup-export">📤 バックアップを書き出す</button></div>
@@ -382,6 +431,7 @@ async function handleSubmit(e) {
       case 'receipt-move': { await M.moveReceipt(rid, fd.get('shipment_id')); go(`#/receipts/${rid}`, '別の案件に移動しました'); break; }
       case 'store-rename': { const old = form.dataset.old; const name = fd.get('name').trim(); const country = fd.get('country');
         const rs = (await db.all('receipts')).filter((r) => (r.store_name || '') === old); await db.putMany('receipts', rs.map((r) => ({ ...r, store_name: name, store_country: country }))); go('#/stores', `${rs.length} 件の領収書の店舗を更新しました`); break; }
+      case 'ai-save': { const st = await M.getSettings(); st.ai_api_key = (fd.get('ai_api_key') || '').trim(); await M.saveSettings(st); go('#/settings', st.ai_api_key ? 'API キーを保存しました。「接続テスト」で確認してください。' : 'API キーを削除しました'); break; }
       case 'settings-save': { const st = await M.getSettings(); st.importer = { ...st.importer, name: fd.get('name').trim(), name_ja: fd.get('name_ja').trim(), address_lines: fd.get('address_lines').split(/\r?\n/).map((x) => x.trim()).filter(Boolean), phone: fd.get('phone').trim(), mobile: fd.get('mobile').trim(), email: fd.get('email').trim(), contact_person: fd.get('contact_person').trim() };
         st.shipping_method = fd.get('shipping_method').trim(); st.duties_text = fd.get('duties_text').trim(); await M.saveSettings(st); go('#/settings', '設定を保存しました'); break; }
       default: break;
@@ -405,6 +455,9 @@ async function handleClick(e) {
       case 'backup-export': { const b = await exportBackup(); const name = `forest-invoice-backup-${b.exported_at.slice(0, 10)}.json`; await shareOrDownload(new TextEncoder().encode(JSON.stringify(b, null, 1)), name, 'application/json'); break; }
       case 'backup-import': { const f = $('#backup-file').files[0]; if (!f) { toast('ファイルを選んでください', 'error'); return; } const res = await importBackup(JSON.parse(await f.text()), { mode: el.dataset.mode }); go('#/', `バックアップを取り込みました (案件 ${res.counts.shipments} / 領収書 ${res.counts.receipts})`); break; }
       case 'settings-import': { const f = $('#settings-file').files[0]; if (!f) { toast('ファイルを選んでください', 'error'); return; } await importSettings(JSON.parse(await f.text())); go('#/settings', '設定を取り込みました'); break; }
+      case 'ai-test': { const key = ($('input[name=ai_api_key]').value || '').trim(); if (!key) { toast('API キーを入れてください', 'error'); return; }
+        busy(true, '接続テスト中…'); try { const r = await testKey(key); busy(false); toast(`接続できました (${r.model})。写真から読み取れます。`, 'info', 6000); } catch (err) { busy(false); toast(err.message || String(err), 'error', 8000); } break; }
+      case 'ai-clear': { const st = await M.getSettings(); st.ai_api_key = ''; await M.saveSettings(st); go('#/settings', 'API キーを削除しました'); break; }
       case 'wipe': await db.clearAll(); go('#/', 'すべてのデータを削除しました'); break;
       default: break;
     }

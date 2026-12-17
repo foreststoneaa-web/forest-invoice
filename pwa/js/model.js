@@ -19,6 +19,7 @@ export const DEFAULT_SETTINGS = {
   shipping_method: 'Door-to-Door',
   duties_text: 'Import duties and consumption tax paid by the importer (Japan side)',
   destination_country: 'JP',
+  ai_api_key: '',
 };
 
 export const countryName = (c) => (COUNTRIES[c] ? COUNTRIES[c].name : c || '');
