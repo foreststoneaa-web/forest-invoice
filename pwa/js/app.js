@@ -8,7 +8,7 @@ import { exportBackup, importBackup, importSettings, shareOrDownload, downloadBl
 import { recognizeMany, langsFor } from './ocr.js';
 import { readReceipt, readBusinessCard, suggestHsCodes, testKey, AI_MODEL } from './ai.js';
 
-export const APP_VERSION = '1.9.1';
+export const APP_VERSION = '1.10.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const h = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const val = (s) => h(s ?? '');
@@ -273,6 +273,7 @@ async function viewReceipt(id) {
   const open = issues.filter((i) => !i.resolved);
   const itemCard = (it, idx) => `<div class="item ${it.confirmed ? '' : 'unconfirmed'} ${it.include_in_invoice ? '' : 'excluded'}">
     <input type="hidden" name="items[${idx}][id]" value="${val(it.id)}">
+    ${it.consolidated_into ? '<div class="small muted">↳ まとめ行に含まれています (インボイスには出ません)</div>' : ''}${it.is_consolidated ? '<div class="small ok-text">🧮 まとめ行</div>' : ''}
     <label>品名 (印字どおり)</label><input type="text" name="items[${idx}][description_raw]" value="${val(it.description_raw)}">
     <label class="${it.include_in_invoice ? 'req' : ''}">英語品名 (インボイス用)</label><input type="text" name="items[${idx}][description_en]" ${it.include_in_invoice ? 'data-req' : ''} value="${val(it.description_en)}">
     <div class="grid3"><div><label class="${it.include_in_invoice ? 'req' : ''}">数量</label><input type="text" name="items[${idx}][qty]" inputmode="decimal" ${it.include_in_invoice ? 'data-req' : ''} value="${val(it.qty)}"></div>
@@ -298,6 +299,8 @@ async function viewReceipt(id) {
     ${st.ai_api_key ? `<div class="actions"><button type="button" class="secondary small" data-hs="text">🔎 HS コードを AI に提案させる</button><label class="btn secondary small"><input type="file" accept="image/*" multiple data-hs="photo" hidden>📷 商品を撮って HS コード</label></div>
     <div class="progress" data-hs-progress><span class="spinner"></span><span>判定中…</span></div>
     <p class="muted small" style="margin:0 0 6px">HS コードは任意です (発送会社・通関業者が最終決定します)。AI の提案は「候補」なので、理由を読んで納得したら残してください。</p>` : ''}
+    <div class="actions">${items.some((it) => it.is_consolidated) ? `<button type="button" class="secondary small" data-action="unconsolidate">↩ まとめを元に戻す (${items.filter((it) => it.consolidated_into).length} 行)</button>` : `<button type="button" class="secondary small" data-action="consolidate">🧮 1 行にまとめる (全部同じ種類の商品のとき)</button>`}</div>
+    <p class="muted small" style="margin:0 0 6px">例: 全部が天然水晶なら「Natural quartz crystals, assorted」1 行・金額は伝票の最終支払額。元の行は仕入れ明細に残ります。</p>
     <div class="actions"><button type="submit" name="action" value="confirm" form="receipt-form" class="block">✅ これで OK (確認済みにして案件へ戻る)</button></div>
     <p class="muted small" style="margin:0">日付や店名を直したいときは下の欄で。赤い欄は空欄です。</p></div>` : '';
   render(`
@@ -461,9 +464,9 @@ async function viewSettings() {
   <div class="card"><h2 style="margin-top:0">🧾 手書きレシート用紙 (納品書をもらえない店用)</h2>
     <p class="muted small">品名が英語で印刷された用紙を PDF で作り、出発前に何枚か印刷して持っていきます。相手は数量・金額を書いてサインするだけ。帰国後はその紙を AI 読み取りにかけます。品名は 1 行 1 品目で、よく買うものに書き換えてください。</p>
     <form data-action="pad-make"><label>印刷する品名 (英語、1 行 1 つ)</label><textarea name="pad_items" style="min-height:140px">${val((st.pad_items || []).join('\n'))}</textarea>
-      <label>大きさ</label><select name="pad_size"><option value="card">名刺用紙 (A4 に 10 面・91×55 mm、最低限の欄だけ) — 持ち歩き用・おすすめ</option><option value="quarter">小 (A4 を 4 分割・品名は先頭 7 行を印刷) — 露店・少量向け</option><option value="full">大 (A4 1 枚に 1 枚、品名は全行) — 卸など品数が多いとき</option></select>
-      <div class="grid2"><div><label>用紙</label><select name="paper"><option value="A4">A4</option><option value="Letter">US Letter</option></select></div><div><label>印刷する枚数 (A4 の枚数)</label><input type="number" name="copies" value="3" min="1" max="30"></div></div>
-      <p class="muted small">「名刺用紙」は市販の 10 面名刺用紙 (A-one 51002 など、上余白 11 mm・左余白 14 mm の 2 列×5 段) に合わせています。プリント時は「用紙に合わせる」をオフ (100%) にしてください。名刺サイズには品名の印刷リストは入らないので、品名は手書きです。「小」は印刷後に点線で 4 つに切ります。品名リストは上の欄の順に使われます。</p>
+      <label>大きさ</label><select name="pad_size"><option value="card1">名刺 1 枚ずつ (91×55 mm のページ、最低限の欄だけ) — 会社の名刺用紙に 1 枚ずつ印刷・おすすめ</option><option value="card">名刺用紙 A4 10 面シート (91×55 mm × 10)</option><option value="quarter">小 (A4 を 4 分割・品名は先頭 7 行を印刷) — 露店・少量向け</option><option value="full">大 (A4 1 枚に 1 枚、品名は全行) — 卸など品数が多いとき</option></select>
+      <div class="grid2"><div><label>用紙 (大・小のとき)</label><select name="paper"><option value="A4">A4</option><option value="Letter">US Letter</option></select></div><div><label>枚数 (名刺 1 枚ずつ = 名刺の枚数、それ以外 = 用紙の枚数)</label><input type="number" name="copies" value="10" min="1" max="100"></div></div>
+      <p class="muted small">「名刺 1 枚ずつ」は PDF の 1 ページが名刺 1 枚 (91×55 mm) です。プリンターの用紙サイズを「名刺 (91×55 mm)」か「ユーザー定義 91×55 mm」にし、拡大縮小なし (100%) で、名刺を手差しで 1 枚ずつ印刷してください。「名刺用紙 A4 10 面シート」は市販の 10 面名刺用紙 (A-one 51002 など、上余白 11 mm・左余白 14 mm の 2 列×5 段) に合わせています。プリント時は「用紙に合わせる」をオフ (100%) にしてください。名刺サイズには品名の印刷リストは入らないので、品名は手書きです。「小」は印刷後に点線で 4 つに切ります。品名リストは上の欄の順に使われます。</p>
       <div class="actions"><button type="submit" class="block">用紙の PDF を作る (共有 / 印刷)</button></div></form></div>
   <div class="card"><h2 style="margin-top:0">🤖 AI 読み取り (有料・使った分だけ)</h2>
     <p class="muted small">Claude API キーを入れると、手書きやかすれたレシートも写真から読み取れます。費用は 1 枚あたり数円〜十数円 (写真の大きさと明細の量による) で、月額はありません。キーはこの iPhone の中にだけ保存されます。</p>
@@ -569,9 +572,9 @@ async function handleSubmit(e) {
         const rs = (await db.all('receipts')).filter((r) => (r.store_name || '') === old); await db.putMany('receipts', rs.map((r) => ({ ...r, store_name: name, store_country: country }))); go('#/stores', `${rs.length} 件の領収書の店舗を更新しました`); break; }
       case 'pad-make': { const st = await M.getSettings(); st.pad_items = (fd.get('pad_items') || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean); await M.saveSettings(st);
         busy(true, '用紙を作成中…'); try { const n = Math.max(1, Math.min(30, Number(fd.get('copies') || 3))); const paper = fd.get('paper') || 'A4';
-          const kind = fd.get('pad_size') || 'card';
-          const bytes = kind === 'full' ? await renderReceiptPad(st, { paper, copies: n }) : kind === 'quarter' ? await renderReceiptPadQuarter(st, { paper, sheets: n }) : await renderReceiptCards(st, { sheets: n });
-          busy(false); await shareOrDownload(bytes, `purchase_receipt_${kind === 'full' ? 'large_' + paper : kind === 'quarter' ? 'small_' + paper : 'business_card_A4'}.pdf`, 'application/pdf'); } finally { busy(false); } break; }
+          const kind = fd.get('pad_size') || 'card1';
+          const bytes = kind === 'full' ? await renderReceiptPad(st, { paper, copies: n }) : kind === 'quarter' ? await renderReceiptPadQuarter(st, { paper, sheets: n }) : await renderReceiptCards(st, { sheets: n, single: kind === 'card1' });
+          busy(false); await shareOrDownload(bytes, `purchase_receipt_${kind === 'full' ? 'large_' + paper : kind === 'quarter' ? 'small_' + paper : kind === 'card1' ? 'business_card_91x55' : 'business_card_A4_10up'}.pdf`, 'application/pdf'); } finally { busy(false); } break; }
       case 'ai-save': { const st = await M.getSettings(); st.ai_api_key = (fd.get('ai_api_key') || '').trim(); await M.saveSettings(st); go('#/settings', st.ai_api_key ? 'API キーを保存しました。「接続テスト」で確認してください。' : 'API キーを削除しました'); break; }
       case 'settings-save': { const st = await M.getSettings(); st.importer = { ...st.importer, name: fd.get('name').trim(), name_ja: fd.get('name_ja').trim(), address_lines: fd.get('address_lines').split(/\r?\n/).map((x) => x.trim()).filter(Boolean), phone: fd.get('phone').trim(), mobile: fd.get('mobile').trim(), email: fd.get('email').trim(), contact_person: fd.get('contact_person').trim() };
         st.shipping_method = fd.get('shipping_method').trim(); st.duties_text = fd.get('duties_text').trim();
@@ -592,6 +595,12 @@ async function handleClick(e) {
       case 'resolve-issue': await M.resolveIssue(el.dataset.id); route(); break;
       case 'package-delete': if (confirm('この梱包を削除しますか?')) { await M.deletePackage(el.dataset.id); route(); } break;
       case 'receipt-manual': { const r = await M.createReceipt(sid, { source: 'manual' }); go(`#/receipts/${r.id}`, '空の領収書を作りました。情報と明細を入力してください。'); break; }
+      case 'consolidate': {
+        const desc = prompt('インボイスに載せる英語の品名 (1 行にまとめます)', 'Natural quartz crystals, assorted (smoky, clear, golden, aura), rough');
+        if (desc === null) return;
+        const res = await M.consolidateReceipt(rid, { description: desc.trim() });
+        go(`#/receipts/${rid}`, `${res.count} 行を 1 行にまとめました${res.lbs ? ` (重量合計 約 ${Math.round(res.lbs * 100) / 100} lb)` : ''}。数量・金額を確認して「これで OK」。`); break; }
+      case 'unconsolidate': { const n = await M.unconsolidateReceipt(rid); go(`#/receipts/${rid}`, `まとめを解除しました (${n} 行)`); break; }
       case 'receipt-delete': { const r = await db.get('receipts', rid); await M.deleteReceipt(rid); go(`#/shipments/${r.shipment_id}`, '領収書を削除しました'); break; }
       case 'doc-open': { const d = await db.get(db.FILE_STORE, el.dataset.id); await shareOrDownload(d.bytes, d.filename, d.mime); break; }
       case 'backup-export': { const b = await exportBackup(); const name = `forest-invoice-backup-${b.exported_at.slice(0, 10)}.json`; await shareOrDownload(new TextEncoder().encode(JSON.stringify(b, null, 1)), name, 'application/json'); break; }

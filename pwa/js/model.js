@@ -209,7 +209,8 @@ export async function saveReceipt(receiptId, fields, itemRows, { confirm = false
     const base = byId[row.id] || { id: db.newId(), receipt_id: receiptId, created_at: db.now() };
     keep.push({ ...base, line_no: n, description_raw: desc, description_en: (row.description_en || '').trim(), qty: (row.qty || '').trim(), unit: (row.unit || '').trim(),
       unit_price: (row.unit_price || '').trim(), amount: (row.amount || '').trim(), hs_code: (row.hs_code || '').trim(), package_no: (row.package_no || '').trim(),
-      include_in_invoice: !!row.include_in_invoice, confirmed: confirm ? !!row.include_in_invoice || !!row.confirmed : !!row.confirmed, notes: row.notes || '', hs_note: row.hs_note !== undefined ? row.hs_note : (base.hs_note || '') });
+      include_in_invoice: !!row.include_in_invoice, confirmed: confirm ? !!row.include_in_invoice || !!row.confirmed : !!row.confirmed, notes: row.notes || '', hs_note: row.hs_note !== undefined ? row.hs_note : (base.hs_note || ''),
+      is_consolidated: !!base.is_consolidated, consolidated_into: base.consolidated_into || '' });
   }
   const keepIds = new Set(keep.map((i) => i.id));
   await db.delMany('items', existing.filter((i) => !keepIds.has(i.id)).map((i) => i.id));
@@ -381,3 +382,34 @@ export async function buildInvoiceData(shipmentId, version) {
 
 export const money = (v, cur) => fmt(v, cur, '—');
 export const qty = (v) => fmtQty(v, '—');
+
+
+// Replace all included lines of a receipt by ONE invoice line (same kind of goods, e.g. all natural
+// quartz). The original lines stay as purchase detail (excluded from the invoice). Amount = the
+// receipt's final total when printed (discounts included), otherwise the sum of the included lines.
+export async function consolidateReceipt(receiptId, { description, qty = '1', unit = 'lot' } = {}) {
+  const r = await db.get('receipts', receiptId);
+  const items = (await db.byIndex('items', 'receipt_id', receiptId)).sort((a, b) => a.line_no - b.line_no);
+  const inc = items.filter((i) => i.include_in_invoice && !i.consolidated_into);
+  if (!inc.length) throw new Error('まとめる明細がありません');
+  const total = parseDecimal(r.total);
+  const amount = total !== null ? total : sum(inc.map((i) => i.amount));
+  const lbs = inc.filter((i) => /^(lb|lbs|pound|pounds)$/i.test(i.unit || '')).reduce((a, i) => a + (parseDecimal(i.qty) || 0), 0);
+  const line = { id: db.newId(), receipt_id: receiptId, line_no: 0, description_raw: inc.map((i) => i.description_raw).join(' / '),
+    description_en: description || '', qty: String(qty), unit, unit_price: '', amount: String(amount), hs_code: inc.find((i) => i.hs_code)?.hs_code || '',
+    hs_note: '', package_no: inc.find((i) => i.package_no)?.package_no || '', include_in_invoice: true, confirmed: false, is_consolidated: true,
+    notes: `${inc.length} 行をまとめた行` + (lbs ? `。重量のある行の合計 約 ${Math.round(lbs * 100) / 100} lb` : '') + (total !== null ? '。金額は伝票の最終支払額' : '。金額は行の合計'), created_at: db.now() };
+  await db.put('items', line);
+  await db.putMany('items', inc.map((i) => ({ ...i, include_in_invoice: false, consolidated_into: line.id })));
+  return { line, count: inc.length, lbs };
+}
+
+export async function unconsolidateReceipt(receiptId) {
+  const items = await db.byIndex('items', 'receipt_id', receiptId);
+  const cons = items.filter((i) => i.is_consolidated);
+  if (!cons.length) return 0;
+  const ids = new Set(cons.map((c) => c.id));
+  await db.putMany('items', items.filter((i) => ids.has(i.consolidated_into)).map((i) => ({ ...i, include_in_invoice: true, consolidated_into: '' })));
+  await db.delMany('items', cons.map((c) => c.id));
+  return cons.length;
+}

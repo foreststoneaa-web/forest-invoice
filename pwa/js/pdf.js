@@ -437,7 +437,7 @@ export async function renderReceiptPadQuarter(settings, { paper = 'A4', sheets =
 
 // Business-card sheets: 10 cards per A4 (2 x 5, 91 x 55 mm, A-one 51002 layout: 14 mm left, 11 mm top margin).
 // Minimal fields only; the item names are written by hand.
-export async function renderReceiptCards(settings, { sheets = 1 } = {}, base = './') {
+export async function renderReceiptCards(settings, { sheets = 1, single = false } = {}, base = './') {
   const { PDFDocument, rgb } = globalThis.PDFLib;
   const doc = await PDFDocument.create();
   doc.setTitle('Purchase Receipt (business-card size)'); doc.setAuthor(settings.importer.name || '');
@@ -446,15 +446,11 @@ export async function renderReceiptCards(settings, { sheets = 1 } = {}, base = '
   const bold = await doc.embedFont(await fetchFont(base + 'fonts/DejaVuSans-Bold.ttf'), { subset: true });
   const size = A4; const cardW = mm(91), cardH = mm(55), left = mm(14), top = mm(11);
   const black = rgb(0, 0, 0), grey = rgb(0.45, 0.45, 0.45), line = rgb(0.55, 0.55, 0.55);
-  for (let sIdx = 0; sIdx < sheets; sIdx++) {
-    const page = doc.addPage(size);
-    for (let r = 0; r < 5; r++) for (let c = 0; c < 2; c++) {
-      const ox = left + c * cardW, oyTop = size[1] - top - r * cardH;
+  const drawCard = (page, ox, oyTop, outline) => {
       const M = mm(3); const x0 = ox + M, W = cardW - 2 * M; let y = oyTop - M - 7;
       const txt = (t, x, yy, sz = 6.5, f = reg, color = black) => page.drawText(t, { x, y: yy, size: sz, font: f, color });
       const fl = (label, x, w, yy, lsz = 6) => { txt(label, x, yy + 2, lsz, bold); page.drawLine({ start: { x: x + bold.widthOfTextAtSize(label, lsz) + 3, y: yy }, end: { x: x + w, y: yy }, thickness: 0.45, color: line }); };
-      // faint card outline (cut guide) only on the outer edge: card stock is pre-cut, so keep it very light
-      page.drawRectangle({ x: ox, y: oyTop - cardH, width: cardW, height: cardH, borderColor: rgb(0.85, 0.85, 0.85), borderWidth: 0.3 });
+      if (outline) page.drawRectangle({ x: ox, y: oyTop - cardH, width: cardW, height: cardH, borderColor: rgb(0.85, 0.85, 0.85), borderWidth: 0.3 });
       txt('PURCHASE RECEIPT', x0, y, 8, bold); txt(`${settings.importer.name || ''} · ${settings.importer.contact_person || ''}`, x0 + bold.widthOfTextAtSize('PURCHASE RECEIPT', 8) + 5, y + 0.5, 5.5, reg, grey); y -= 10;
       fl('Date:', x0, W * 0.44, y); fl('Place:', x0 + W * 0.48, W * 0.52, y); y -= 11;
       fl('Seller / tel:', x0, W, y); y -= 10;
@@ -466,7 +462,15 @@ export async function renderReceiptCards(settings, { sheets = 1 } = {}, base = '
       txt('Paid: [ ] Cash [ ] Card    Currency: USD / THB / CNY', x0, y, 5.5); y -= 11;
       fl('Seller signature:', x0, W * 0.62, y);
       txt('FOREST.inc import record', x0 + W * 0.66, y + 2, 4.8, reg, grey);
-    }
+  };
+  if (single) {
+    // one pre-cut business card per page: the page IS the card (91 x 55 mm, landscape)
+    for (let i = 0; i < sheets; i++) { const page = doc.addPage([cardW, cardH]); drawCard(page, 0, cardH, false); }
+    return doc.save();
+  }
+  for (let sIdx = 0; sIdx < sheets; sIdx++) {
+    const page = doc.addPage(size);
+    for (let r = 0; r < 5; r++) for (let c = 0; c < 2; c++) drawCard(page, left + c * cardW, size[1] - top - r * cardH, true);
   }
   return doc.save();
 }

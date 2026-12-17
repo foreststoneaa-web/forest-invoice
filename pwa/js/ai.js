@@ -13,6 +13,10 @@ Rules:
 - Keep product descriptions in the original language exactly as written (abbreviations included). Provide description_en as a faithful English rendering when you can; otherwise "".
 - A line is a product only if it represents merchandise. Tax, fees, discounts, deposits, tips, subtotals and totals are not products (is_product=false) but should still be listed so the operator can see them.
 - If quantity is not shown on a line, quantity is "" even if it is probably 1. Quantity words like "6 PC" or "1 BOX" count as quantity with unit.
+- Weights: write quantity as a decimal number and put the unit in the "unit" field. Convert fractions and pounds/ounces: "33 1/4 lbs" -> quantity "33.25", unit "lb"; "6 lbs 5 oz" -> "6.31", unit "lb"; "20 3/4" -> "20.75". Never run the digits of a fraction together (33 1/4 is not 3314).
+- A line that has a description but no amount, followed by a line that completes it (e.g. "Clear Qtz 15 lb" then "orange stickers 6 pcs 15 lbs 15/lb 225"), is ONE item: merge them into a single line with the combined description.
+- Discounts ("less 94", "less 20%", "Discount") that are not already inside a product line: list them as separate lines with is_product=false and a NEGATIVE amount (e.g. "-94"), so that product lines plus discount lines equal the amount paid.
+- "total" is the final amount actually due/paid after all discounts (the last "Total Due" figure), not an intermediate subtotal. Put intermediate subtotals in unclear_points if they help.
 - Do not derive country or currency from assumptions. Report them only when the receipt itself shows them (a "$" sign alone is not enough for USD).
 - Dates: give purchase_date as YYYY-MM-DD only when the written date is unambiguous; otherwise "" and put the written text in purchase_date_raw.
 - List every uncertainty (unclear handwriting, crossed-out numbers, cut-off lines, several possible readings) in unclear_points in short English sentences.
