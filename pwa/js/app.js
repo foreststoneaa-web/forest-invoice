@@ -8,7 +8,7 @@ import { exportBackup, importBackup, importSettings, shareOrDownload, downloadBl
 import { recognizeMany, langsFor } from './ocr.js';
 import { readReceipt, readBusinessCard, suggestHsCodes, testKey, AI_MODEL } from './ai.js';
 
-export const APP_VERSION = '1.10.1';
+export const APP_VERSION = '1.11.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const h = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const val = (s) => h(s ?? '');
@@ -300,7 +300,7 @@ async function viewReceipt(id) {
     ${st.ai_api_key ? `<div class="actions"><button type="button" class="secondary small" data-hs="text">🔎 HS コードを AI に提案させる</button><label class="btn secondary small"><input type="file" accept="image/*" multiple data-hs="photo" hidden>📷 商品を撮って HS コード</label></div>
     <div class="progress" data-hs-progress><span class="spinner"></span><span>判定中…</span></div>
     <p class="muted small" style="margin:0 0 6px">HS コードは任意です (発送会社・通関業者が最終決定します)。AI の提案は「候補」なので、理由を読んで納得したら残してください。</p>` : ''}
-    <div class="actions">${items.some((it) => it.is_consolidated) ? `<button type="button" class="secondary small" data-action="unconsolidate">↩ まとめを元に戻す (${items.filter((it) => it.consolidated_into).length} 行)</button>` : `<button type="button" class="secondary small" data-action="consolidate">🧮 1 行にまとめる (全部同じ種類の商品のとき)</button>`}</div>
+    <div class="actions">${items.some((it) => it.is_consolidated) ? `<button type="button" class="secondary small" data-action="unconsolidate">↩ まとめを元に戻す (${items.filter((it) => it.consolidated_into).length} 行)</button>` : `<button type="button" class="secondary small" data-action="merge-same">🔗 同じ品名の行を合算</button><button type="button" class="secondary small" data-action="consolidate">🧮 1 行にまとめる (全部同じ種類のとき)</button>`}</div>
     <p class="muted small" style="margin:0 0 6px">例: 全部が天然水晶なら「Natural quartz crystals, assorted」1 行・金額は伝票の最終支払額。元の行は仕入れ明細に残ります。</p>
     <div class="actions"><button type="submit" name="action" value="confirm" form="receipt-form" class="block">✅ これで OK (確認済みにして案件へ戻る)</button></div>
     <p class="muted small" style="margin:0">日付や店名を直したいときは下の欄で。赤い欄は空欄です。</p></div>` : '';
@@ -611,6 +611,7 @@ async function handleClick(e) {
         const res = await M.consolidateReceipt(rid, { description: desc.trim() });
         go(`#/receipts/${rid}`, `${res.count} 行を 1 行にまとめました${res.lbs ? ` (重量合計 約 ${Math.round(res.lbs * 100) / 100} lb)` : ''}。数量・金額を確認して「これで OK」。`); break; }
       case 'prorate': { const res = await M.prorateToTotal(rid); go(`#/receipts/${rid}`, res.changed ? `${res.changed} 行を支払額 ${fmt(res.total)} に合わせて按分しました (定価合計 ${fmt(res.lineSum)})。` : 'すでに支払額と一致しています。'); break; }
+      case 'merge-same': { const res = await M.mergeSameDescription(rid); go(`#/receipts/${rid}`, res.lines ? `同じ品名 ${res.merged} 行を ${res.lines} 行に合算しました。数量・金額を確認して「これで OK」。` : '合算できる同名の行はありません。'); break; }
       case 'unconsolidate': { const n = await M.unconsolidateReceipt(rid); go(`#/receipts/${rid}`, `まとめを解除しました (${n} 行)`); break; }
       case 'receipt-delete': { const r = await db.get('receipts', rid); await M.deleteReceipt(rid); go(`#/shipments/${r.shipment_id}`, '領収書を削除しました'); break; }
       case 'doc-open': { const d = await db.get(db.FILE_STORE, el.dataset.id); await shareOrDownload(d.bytes, d.filename, d.mime); break; }

@@ -439,3 +439,32 @@ export async function prorateToTotal(receiptId) {
   await db.putMany('items', updated);
   return { changed: updated.length, lineSum, total, factor };
 }
+
+
+// Merge included lines that have the same description (e.g. 7 rows of "Topaz") into one line
+// per description: quantities and amounts are summed. Merged rows stay as purchase detail.
+export async function mergeSameDescription(receiptId) {
+  const items = (await db.byIndex('items', 'receipt_id', receiptId)).sort((a, b) => a.line_no - b.line_no);
+  const inc = items.filter((i) => i.include_in_invoice && !i.consolidated_into);
+  const key = (i) => (i.description_en || i.description_raw || '').normalize('NFKC').toLowerCase().replace(/\s+/g, ' ').trim();
+  const groups = new Map();
+  for (const i of inc) { const k = key(i); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(i); }
+  let merged = 0, lines = 0;
+  const toPut = [];
+  for (const [, g] of groups) {
+    if (g.length < 2) continue;
+    const qtys = g.map((i) => parseDecimal(i.qty));
+    const allQty = qtys.every((q) => q !== null);
+    const amount = sum(g.map((i) => i.amount));
+    const units = new Set(g.map((i) => (i.unit || '').toLowerCase()).filter(Boolean));
+    const line = { id: db.newId(), receipt_id: receiptId, line_no: g[0].line_no, description_raw: g[0].description_raw, description_en: g[0].description_en,
+      qty: allQty ? String(Math.round(sum(qtys) * 1000) / 1000) : '', unit: units.size === 1 ? [...units][0] : (g[0].unit || ''), unit_price: '', amount: String(amount),
+      hs_code: g.find((i) => i.hs_code)?.hs_code || '', hs_note: g.find((i) => i.hs_note)?.hs_note || '', package_no: g.find((i) => i.package_no)?.package_no || '',
+      include_in_invoice: true, confirmed: false, is_consolidated: true, notes: `${g.length} 行を合算 (${g.map((i) => i.amount || '?').join(' + ')})` + (allQty ? '' : '。数量が無い行があったため数量は未入力'), created_at: db.now() };
+    toPut.push(line);
+    for (const i of g) toPut.push({ ...i, include_in_invoice: false, consolidated_into: line.id });
+    merged += g.length; lines += 1;
+  }
+  if (toPut.length) await db.putMany('items', toPut);
+  return { merged, lines };
+}

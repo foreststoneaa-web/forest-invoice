@@ -39,6 +39,7 @@ MONEY_DEC_RE = re.compile(r"-?\d{1,3}(?:,\d{3})*\.\d{2}\b|-?\d+\.\d{2}\b")
 QTY_AT_RE = re.compile(r"(?P<qty>\d+(?:\.\d+)?)\s*(?:x|×|@|\*)\s*(?P<unit>\d[\d,]*(?:\.\d{1,2})?)", re.I)
 QTY_TRAIL_RE = re.compile(r"(?:^|\s)[x×]\s?(?P<qty>\d+)(?=\s|$)", re.I)
 QTY_LEAD_RE = re.compile(r"^(?P<qty>\d{1,3})\s+(?=[^\d])")
+QTY_UNIT_RE = re.compile(r"(?:^|\s)(?P<qty>\d+(?:\.\d+)?)(?:\s*(?P<unit>pcs?|pieces?|lbs?|pounds?|kgs?|bags?|box(?:es)?|flats?|sets?|pairs?|lots?)|\s+(?P<unit2>g|oz))\b\.?", re.I)
 QTY_WORD_RE = re.compile(r"(?:qty|quantity|数量|จำนวน)\s*[:：]?\s*(?P<qty>\d+)", re.I)
 DATE_ISO_RE = re.compile(r"\b(20\d{2})[-/.](0?[1-9]|1[0-2])[-/.](0?[1-9]|[12]\d|3[01])\b")
 DATE_ANY_RE = re.compile(r"\b\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\b|\b\d{4}[/.-]\d{1,2}[/.-]\d{1,2}\b|\b\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+\d{2,4}\b|\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2},?\s+\d{4}\b|\d{4}年\d{1,2}月\d{1,2}日", re.I)
@@ -159,11 +160,16 @@ def parse_receipt_text(text: str) -> ExtractedReceipt:
             rest = pending_desc + " " + rest
         pending_desc = None
         qty = unit_price = None
+        unit_txt = None
         mq = QTY_AT_RE.search(rest) or QTY_WORD_RE.search(rest)
+        mu = None if mq else QTY_UNIT_RE.search(rest)
         if mq:
             qty = mq.group("qty")
             unit_price = _clean_amount(mq.group("unit")) if "unit" in mq.groupdict() and mq.group("unit") else None
             rest = (rest[: mq.start()] + rest[mq.end():]).strip()
+        elif mu:
+            qty = mu.group("qty"); unit_txt = (mu.group("unit") or mu.group("unit2")).lower()
+            rest = (rest[: mu.start()] + rest[mu.end():]).strip()
         else:
             mt = QTY_TRAIL_RE.search(rest)
             ml = QTY_LEAD_RE.match(rest)
@@ -176,7 +182,7 @@ def parse_receipt_text(text: str) -> ExtractedReceipt:
         desc = rest.strip(" -:*") or l
         desc_en = desc if re.fullmatch(r"[\x20-\x7E]+", desc) else None
         is_product = not _matches(NON_PRODUCT_LINE_WORDS, low)
-        items.append(ExtractedItem(description=desc, description_en=desc_en, quantity=qty, unit=None, unit_price=unit_price,
+        items.append(ExtractedItem(description=desc, description_en=desc_en, quantity=qty, unit=unit_txt, unit_price=unit_price,
                                    amount=amount, is_product=is_product, notes=None))
 
     if not items:

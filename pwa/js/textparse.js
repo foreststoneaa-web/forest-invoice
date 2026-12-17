@@ -23,6 +23,7 @@ const QTY_AT_RE = /(\d+(?:\.\d+)?)\s*(?:x|×|@|\*)\s*(\d[\d,]*(?:\.\d{1,2})?)/i;
 const QTY_WORD_RE = /(?:qty|quantity|数量|จำนวน)\s*[:：]?\s*(\d+)/i;
 const QTY_TRAIL_RE = /(?:^|\s)[x×]\s?(\d+)(?=\s|$)/i;
 const QTY_LEAD_RE = /^(\d{1,3})\s+(?=[^\d])/;
+const QTY_UNIT_RE = /(?:^|\s)(\d+(?:\.\d+)?)(?:\s*(pcs?|pieces?|lbs?|pounds?|kgs?|bags?|box(?:es)?|flats?|sets?|pairs?|lots?)|\s+(g|oz))\b\.?/i;
 const DATE_ISO_RE = /\b(20\d{2})[-/.](0?[1-9]|1[0-2])[-/.](0?[1-9]|[12]\d|3[01])\b/;
 const DATE_ANY_RE = /\b\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\b|\b\d{4}[/.-]\d{1,2}[/.-]\d{1,2}\b|\b\d{1,2}\s+(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+\d{2,4}\b|\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2},?\s+\d{4}\b|\d{4}年\d{1,2}月\d{1,2}日/i;
 const RECEIPT_NO_RE = /(?:\b(?:receipt|invoice|order|trans(?:action)?|ticket|ref|rec|no)\b|#|伝票|レシート|注文|单号|票号|เลขที่)\.?\s*(?:no\.?|number|#|№)?\s*[:：#]?\s*([A-Z0-9][A-Z0-9\-/]{3,})/i;
@@ -96,9 +97,10 @@ export function parseReceiptText(text) {
     if (amount === null) { if (hasText && !DATE_ANY_RE.test(l) && l !== store) pending = l; continue; }
     if (!hasText) { if (pending === null) continue; rest = pending + ' ' + rest; }
     pending = null;
-    let qty = null, unitPrice = null;
+    let qty = null, unitPrice = null, unit = null;
     let mq = rest.match(QTY_AT_RE);
     if (mq) { qty = mq[1]; unitPrice = cleanAmount(mq[2]); rest = (rest.slice(0, mq.index) + rest.slice(mq.index + mq[0].length)).trim(); }
+    else if ((mq = rest.match(QTY_UNIT_RE))) { qty = mq[1]; unit = (mq[2] || mq[3]).toLowerCase(); rest = (rest.slice(0, mq.index) + rest.slice(mq.index + mq[0].length)).trim(); }
     else if ((mq = rest.match(QTY_WORD_RE))) { qty = mq[1]; rest = (rest.slice(0, mq.index) + rest.slice(mq.index + mq[0].length)).trim(); }
     else {
       const mt = rest.match(QTY_TRAIL_RE), ml = rest.match(QTY_LEAD_RE);
@@ -107,7 +109,7 @@ export function parseReceiptText(text) {
     }
     const desc = rest.replace(/^[\s\-:*]+|[\s\-:*]+$/g, '') || l;
     const descEn = /^[\x20-\x7E]+$/.test(desc) ? desc : null;
-    items.push({ description: desc, description_en: descEn, quantity: qty, unit: null, unit_price: unitPrice, amount, is_product: !matches(NON_PRODUCT_LINE_WORDS, low), notes: null });
+    items.push({ description: desc, description_en: descEn, quantity: qty, unit, unit_price: unitPrice, amount, is_product: !matches(NON_PRODUCT_LINE_WORDS, low), notes: null });
   }
   if (!items.length) unclear.push('No lines with amounts were found in the pasted text.');
   return { is_receipt: items.length > 0, store_name: store, purchase_date: dateIso, purchase_date_raw: dateRaw, currency, receipt_number: receiptNo,
