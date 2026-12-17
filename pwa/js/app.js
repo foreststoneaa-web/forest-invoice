@@ -7,7 +7,7 @@ import { buildWorkbook } from './excel.js';
 import { exportBackup, importBackup, importSettings, shareOrDownload, downloadBlob } from './backup.js';
 import { recognizeMany, langsFor } from './ocr.js';
 
-export const APP_VERSION = '1.1.0';
+export const APP_VERSION = '1.2.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const h = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const val = (s) => h(s ?? '');
@@ -35,11 +35,24 @@ function go(hash, msg = null, kind = 'info') { if (msg) flash = { msg, kind }; i
 const statusBadge = (r) => r.status === 'confirmed' ? '<span class="badge ok">確認済</span>' : r.item_count === 0 ? '<span class="badge">明細なし</span>' : '<span class="badge warn">要確認</span>';
 const countryOptions = (sel, blank = null) => (blank !== null ? `<option value="">${h(blank)}</option>` : '') + Object.entries(M.COUNTRIES).map(([c, v]) => `<option value="${c}" ${c === sel ? 'selected' : ''}>${h(v.name)}</option>`).join('');
 
-const ocrBlock = (country, open = true) => `<details class="card" ${open ? 'open' : ''}><summary>📷 写真から読む (端末内で文字認識・無料)</summary>
-  <p class="muted small">レシートを撮影するか写真を選ぶと、この iPhone の中で文字を読み取り、下の貼り付け欄に入れます (${langsFor(country).replace('eng', '英語').replace('tha', 'タイ語').replace('chi_sim', '中国語').replace('jpn', '日本語').replace('+', ' + ')})。長いレシートは数枚に分けて選択。初回は読み取り用データ (数 MB) を取得します。</p>
+const ocrBlock = (country, open = true) => `<details class="card" ${open ? 'open' : ''}><summary>📷 写真から読む (アプリ内の簡易文字認識)</summary>
+  <p class="muted small">印字がきれいなレシート向けの簡易読み取りです。かすれ・手書きは読めません (その場合は上の iPhone の文字認識か手入力)。撮影するか写真を選ぶと文字を貼り付け欄に入れます (${langsFor(country).replace('eng', '英語').replace('tha', 'タイ語').replace('chi_sim', '中国語').replace('jpn', '日本語').replace('+', ' + ')})。長いレシートは数枚に分けて選択。初回は読み取り用データ (数 MB) を取得します。</p>
   <label class="btn secondary block"><input type="file" accept="image/*" multiple data-ocr hidden>📷 撮影 / 写真を選ぶ</label>
   <div class="progress" data-ocr-progress><span class="spinner"></span><span>読み取り中…</span></div>
   <p class="muted small">読み取れた文字は貼り付け欄で直せます。読み終わったら「明細に変換」を押してください。</p></details>`;
+
+function wireClipboard() {
+  document.querySelectorAll('[data-clip]').forEach((btn) => btn.addEventListener('click', async () => {
+    const ta = btn.closest('form').querySelector('textarea[name=text]');
+    try {
+      if (!navigator.clipboard || !navigator.clipboard.readText) throw new Error('unsupported');
+      const text = await navigator.clipboard.readText();
+      if (!text.trim()) { toast('クリップボードに文字がありません。先にレシートの文字をコピーしてください。', 'error', 5000); return; }
+      ta.value = (ta.value.trim() ? ta.value.trimEnd() + '\n' : '') + text.trim();
+      toast('貼り付けました。内容を確認して「明細に変換」を押してください。');
+    } catch { ta.focus(); toast('欄を長押しして「ペースト」を選んでください。', 'info', 5000); }
+  }));
+}
 
 function wireOcr(country) {
   const input = $('[data-ocr]'); if (!input) return;
@@ -174,18 +187,20 @@ async function viewShipmentEdit(id) {
 async function viewReceiptNew(shipmentId) {
   const s = await db.get('shipments', shipmentId);
   setHeader(`領収書を追加 · ${s.code}`, `#/shipments/${shipmentId}`); setNav('home');
-  render(`${ocrBlock(s.origin_country)}<div class="card">
-    <strong>📋 レシートの文字を貼り付ける (iPhone のテキスト認識でコピーした場合)</strong>
+  render(`<div class="card">
+    <strong>📋 iPhone の文字認識で読む (精度が高い・おすすめ)</strong>
     <ol class="small muted" style="padding-left:20px;margin:8px 0">
-      <li><strong>カメラ</strong> アプリでレシートに向ける → 右下に出る <strong>テキスト認識ボタン</strong> をタップ (写真アプリで撮影済みの写真を開いても同じ)</li>
-      <li><strong>すべて選択</strong> → <strong>コピー</strong></li>
-      <li>このアプリに戻り、下の欄を長押し → <strong>ペースト</strong> → 「明細に変換」</li></ol>
-    <form data-action="receipt-paste"><textarea name="text" class="paste" placeholder="ここに貼り付け"></textarea>
+      <li>ショートカット「レシート読取」を実行して撮影 (設定方法は設定画面の「ショートカット」)。
+        ショートカットが無い場合は <strong>カメラ</strong> でレシートに向け、右下の <strong>テキスト認識ボタン</strong> → <strong>すべて選択</strong> → <strong>コピー</strong></li>
+      <li>このアプリに戻り、下の <strong>「コピーした文字をここに貼り付ける」</strong> を押す → 「明細に変換」</li></ol>
+    <form data-action="receipt-paste"><div class="actions"><button type="button" class="secondary block" data-clip>📋 コピーした文字をここに貼り付ける</button></div>
+      <textarea name="text" class="paste" placeholder="ここに貼り付け (欄を長押し → ペースト でも可)"></textarea>
       <div class="actions"><button type="submit" class="block">明細に変換</button></div></form>
     <p class="muted small">金額のある行を明細に、TOTAL / TAX / 日付 / 店名をそれぞれの欄に振り分けます。読めなかった値は空欄のまま「未確認事項」になります。推測で埋めることはありません。同じ内容を 2 回貼ると拒否されます。</p></div>
+  ${ocrBlock(s.origin_country, false)}
   <div class="card"><strong>✍️ 手入力で登録</strong><div class="muted small">文字認識が使えないレシートは、空の領収書を作って明細を手で入力します。</div>
     <div class="actions"><button class="secondary block" data-action="receipt-manual">空の領収書を作る</button></div></div>`);
-  wireOcr(s.origin_country);
+  wireOcr(s.origin_country); wireClipboard();
 }
 
 async function viewReceipt(id) {
@@ -215,7 +230,7 @@ async function viewReceipt(id) {
   ${ocrBlock(s.origin_country, !items.length)}
   <details class="card" ${items.length ? '' : 'open'}><summary>📋 レシートの文字を貼り付けて明細を作る</summary>
     <p class="muted small">カメラ/写真のテキスト認識 → すべて選択 → コピー → 下に貼り付け。${items.length ? '現在の明細は置き換えられます。' : ''}</p>
-    <form data-action="receipt-reparse" ${items.length ? 'data-confirm="現在の明細を貼り付けた内容で置き換えます。よろしいですか?"' : ''}><textarea name="text" class="paste" placeholder="ここに貼り付け"></textarea><div class="actions"><button class="secondary">明細に変換</button></div></form></details>
+    <form data-action="receipt-reparse" ${items.length ? 'data-confirm="現在の明細を貼り付けた内容で置き換えます。よろしいですか?"' : ''}><div class="actions"><button type="button" class="secondary block" data-clip>📋 コピーした文字をここに貼り付ける</button></div><textarea name="text" class="paste" placeholder="ここに貼り付け"></textarea><div class="actions"><button class="secondary">明細に変換</button></div></form></details>
   ${open.length ? `<h2>未確認事項 (${open.length})</h2>${open.map((i) => `<div class="issue"><div>${h(i.message_ja || i.message)}</div><button class="small secondary" data-action="resolve-issue" data-id="${i.id}">済</button></div>`).join('')}` : ''}
   <form data-action="receipt-save" id="receipt-form">
   <h2>領収書の情報</h2>
@@ -240,13 +255,24 @@ async function viewReceipt(id) {
     <form data-action="receipt-move"><label>別の案件へ移動</label><select name="shipment_id">${ships.map((x) => `<option value="${x.id}" ${x.id === r.shipment_id ? 'selected' : ''}>${h(x.code)}</option>`).join('')}</select><div class="actions"><button class="small secondary">移動</button></div></form>
     <button class="small danger" data-action="receipt-delete" data-confirm="この領収書と明細を削除します。よろしいですか?">領収書を削除</button>
     ${r.raw_text ? `<details style="margin-top:10px"><summary class="small">貼り付けた元テキスト</summary><pre class="small muted" style="white-space:pre-wrap">${h(r.raw_text)}</pre></details>` : ''}</details>`);
-  wireOcr(s.origin_country);
+  wireOcr(s.origin_country); wireClipboard();
   $('#add-item').addEventListener('click', () => {
     const list = $('#items'); const idx = list.querySelectorAll('.item').length;
     const div = document.createElement('div'); div.innerHTML = itemCard({ id: '', description_raw: '', description_en: '', qty: '', unit: '', unit_price: '', amount: '', hs_code: '', package_no: '', include_in_invoice: true, confirmed: false, notes: '' }, idx);
     list.appendChild(div.firstElementChild); div.remove && null;
     list.lastElementChild.querySelector('input[type=text]').focus();
   });
+}
+
+async function viewPaste(query) {
+  setHeader('文字から領収書を作る', '#/'); setNav('home');
+  const ships = (await M.listShipments()).filter((x) => x.status !== 'closed');
+  const text = query.get('text') || '';
+  render(`<div class="card"><form data-action="paste-create"><label>登録する案件</label><select name="shipment_id">${ships.map((x) => `<option value="${x.id}">${h(x.code)} ${h(x.title)}</option>`).join('')}</select>
+    <div class="actions"><button type="button" class="secondary block" data-clip>📋 コピーした文字をここに貼り付ける</button></div>
+    <textarea name="text" class="paste">${h(text)}</textarea><div class="actions"><button type="submit" class="block">明細に変換</button></div></form>
+    ${ships.length ? '' : '<p class="muted small">案件がありません。先に「新規案件」を作ってください。</p>'}</div>`);
+  wireClipboard();
 }
 
 async function viewStores() {
@@ -280,6 +306,16 @@ async function viewSettings() {
     <label>バックアップを読み込む (JSON)</label><input type="file" id="backup-file" accept="application/json,.json">
     <div class="actions"><button class="secondary small" data-action="backup-import" data-mode="merge">追加して取り込む</button><button class="danger small" data-action="backup-import" data-mode="replace" data-confirm="この iPhone のデータをすべて置き換えます。よろしいですか?">置き換えて取り込む</button></div>
     <label>設定ファイルを読み込む (輸入者情報のみ)</label><input type="file" id="settings-file" accept="application/json,.json"><div class="actions"><button class="secondary small" data-action="settings-import">設定を取り込む</button></div></div>
+  <div class="card"><h2 style="margin-top:0">ショートカット「レシート読取」の作り方 (1 回だけ・2 分)</h2>
+    <p class="muted small">iPhone 標準の文字認識 (精度が高い) を、撮影するだけで使えるようにします。「ショートカット」アプリで次のとおり作ります。</p>
+    <ol class="small" style="padding-left:20px">
+      <li><strong>ショートカット</strong> アプリ → 右上 <strong>＋</strong></li>
+      <li>「アクションを追加」で <strong>「写真を撮る」</strong> を検索して追加 (プレビューを表示: オフ)</li>
+      <li>続けて <strong>「画像からテキストを抽出」</strong> を追加 (入力は「写真」のまま)</li>
+      <li>続けて <strong>「クリップボードにコピー」</strong> を追加</li>
+      <li>続けて <strong>「通知を表示」</strong> を追加し、本文に「コピーしました。FOREST Inv で貼り付けてください」</li>
+      <li>上の名前を <strong>レシート読取</strong> にして完了。ホーム画面に追加 (ⓘ → ホーム画面に追加) しておくと便利</li></ol>
+    <p class="muted small">使い方: ホーム画面の「レシート読取」→ 撮影 → 自動で文字がコピーされる → FOREST Inv の「領収書を追加」→ <strong>「コピーした文字をここに貼り付ける」</strong> → 明細に変換。</p></div>
   <div class="card"><h2 style="margin-top:0">このアプリについて</h2>
     <dl class="kv"><dt>バージョン</dt><dd>${APP_VERSION}</dd><dt>保存の保護</dt><dd>${persisted === null ? '不明' : persisted ? '有効 (自動削除されにくい)' : '通常'}</dd>
     <dt>使用容量</dt><dd>${est ? `${Math.round((est.usage || 0) / 1024)} KB` : '不明'}</dd></dl>
@@ -334,6 +370,9 @@ async function handleSubmit(e) {
       case 'receipt-paste': { const text = fd.get('text'); if (!text.trim()) { toast('貼り付けるテキストが空です', 'error'); return; }
         try { const r = await M.createReceiptFromText(sid, text); const n = (await db.byIndex('items', 'receipt_id', r.id)).filter((i) => i.include_in_invoice).length; go(`#/receipts/${r.id}`, n ? `テキストから ${n} 行の明細を作成しました。原本と照合してください。` : '金額付きの行が見つかりませんでした。明細を手入力してください。', n ? 'info' : 'error'); }
         catch (err) { if (err.duplicate) go(`#/receipts/${err.duplicate.id}`, '同じ内容のテキストは既に登録されています (重複登録を防ぎました)。', 'error'); else throw err; } break; }
+      case 'paste-create': { const text = fd.get('text'); const target = fd.get('shipment_id'); if (!text.trim() || !target) { toast('案件と文字を入れてください', 'error'); return; }
+        try { const r = await M.createReceiptFromText(target, text); go(`#/receipts/${r.id}`, '明細を作成しました。原本と照合してください。'); }
+        catch (err) { if (err.duplicate) go(`#/receipts/${err.duplicate.id}`, '同じ内容のテキストは既に登録されています。', 'error'); else throw err; } break; }
       case 'receipt-reparse': { const text = fd.get('text'); if (!text.trim()) { toast('貼り付けるテキストが空です', 'error'); return; }
         const { parseReceiptText, fingerprint } = await import('./textparse.js'); const r = await db.get('receipts', rid);
         await db.put('receipts', { ...r, raw_text: text, fingerprint: await fingerprint(text), source: 'paste' }); await M.applyParsed(rid, parseReceiptText(text)); go(`#/receipts/${rid}`, '明細を作成しました。原本と照合してください。'); break; }
@@ -375,9 +414,12 @@ async function handleClick(e) {
 // ----------------------------------------------------------------------------- router
 async function route() {
   const hash = location.hash || '#/';
-  const p = hash.slice(2).split('/').filter(Boolean);
+  const [pathPart, queryPart] = hash.split('?');
+  const query = new URLSearchParams(queryPart || '');
+  const p = pathPart.slice(2).split('/').filter(Boolean);
   try {
     if (!p.length) return await viewHome();
+    if (p[0] === 'paste') return await viewPaste(query);
     if (p[0] === 'shipments' && p[1] === 'new') return await viewShipmentNew();
     if (p[0] === 'shipments' && p[2] === 'edit') return await viewShipmentEdit(p[1]);
     if (p[0] === 'shipments' && p[2] === 'receipts' && p[3] === 'new') return await viewReceiptNew(p[1]);
