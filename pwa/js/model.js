@@ -23,6 +23,11 @@ export const DEFAULT_SETTINGS = {
   default_incoterm: 'DAP',
   default_exporter_name: 'SHINICHI IKUTA (FOREST.inc)',
   default_exporter_address: '',
+  pad_items: [
+    'Crystal / mineral specimen (rough, natural)', 'Crystal point / cluster (polished)', 'Tumbled stones (bag)', 'Loose gemstones / beads',
+    'Stone bead bracelet', 'Silver ring', 'Silver pendant / necklace', 'Silver earrings', 'Jewelry (other, state material)',
+    'Pottery / ceramic', 'Textile / blanket / clothing', 'Leather goods / bag', 'Wood carving / handicraft', 'Fossil / shell / decorative item',
+  ],
 };
 
 export const countryName = (c) => (COUNTRIES[c] ? COUNTRIES[c].name : c || '');

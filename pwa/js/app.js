@@ -2,13 +2,13 @@
 import * as db from './db.js';
 import * as M from './model.js';
 import { fmt, fmtQty } from './money.js';
-import { renderCommercialInvoice, renderPackingList } from './pdf.js';
+import { renderCommercialInvoice, renderPackingList, renderReceiptPad } from './pdf.js';
 import { buildWorkbook } from './excel.js';
 import { exportBackup, importBackup, importSettings, shareOrDownload, downloadBlob } from './backup.js';
 import { recognizeMany, langsFor } from './ocr.js';
 import { readReceipt, readBusinessCard, suggestHsCodes, testKey, AI_MODEL } from './ai.js';
 
-export const APP_VERSION = '1.7.0';
+export const APP_VERSION = '1.8.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const h = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const val = (s) => h(s ?? '');
@@ -458,6 +458,11 @@ async function viewSettings() {
     <label>新しい案件に最初から入れる発送者 (Shipper) 名</label><input type="text" name="default_exporter_name" value="${val(st.default_exporter_name)}">
     <label>同・発送者の住所 (毎回同じ場合のみ)</label><textarea name="default_exporter_address">${val(st.default_exporter_address)}</textarea>
     <div class="actions"><button type="submit" class="block">保存</button></div></div></form>
+  <div class="card"><h2 style="margin-top:0">🧾 手書きレシート用紙 (納品書をもらえない店用)</h2>
+    <p class="muted small">品名が英語で印刷された用紙を PDF で作り、出発前に何枚か印刷して持っていきます。相手は数量・金額を書いてサインするだけ。帰国後はその紙を AI 読み取りにかけます。品名は 1 行 1 品目で、よく買うものに書き換えてください。</p>
+    <form data-action="pad-make"><label>印刷する品名 (英語、1 行 1 つ)</label><textarea name="pad_items" style="min-height:140px">${val((st.pad_items || []).join('\n'))}</textarea>
+      <div class="grid2"><div><label>用紙</label><select name="paper"><option value="A4">A4</option><option value="Letter">US Letter</option></select></div><div><label>枚数</label><input type="number" name="copies" value="5" min="1" max="30"></div></div>
+      <div class="actions"><button type="submit" class="block">用紙の PDF を作る (共有 / 印刷)</button></div></form></div>
   <div class="card"><h2 style="margin-top:0">🤖 AI 読み取り (有料・使った分だけ)</h2>
     <p class="muted small">Claude API キーを入れると、手書きやかすれたレシートも写真から読み取れます。費用は 1 枚あたり数円〜十数円 (写真の大きさと明細の量による) で、月額はありません。キーはこの iPhone の中にだけ保存されます。</p>
     <details><summary class="small">API キーの取り方 (PC で 5 分)</summary><ol class="small" style="padding-left:20px">
@@ -553,6 +558,8 @@ async function handleSubmit(e) {
       case 'receipt-move': { await M.moveReceipt(rid, fd.get('shipment_id')); go(`#/receipts/${rid}`, '別の案件に移動しました'); break; }
       case 'store-rename': { const old = form.dataset.old; const name = fd.get('name').trim(); const country = fd.get('country');
         const rs = (await db.all('receipts')).filter((r) => (r.store_name || '') === old); await db.putMany('receipts', rs.map((r) => ({ ...r, store_name: name, store_country: country }))); go('#/stores', `${rs.length} 件の領収書の店舗を更新しました`); break; }
+      case 'pad-make': { const st = await M.getSettings(); st.pad_items = (fd.get('pad_items') || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean); await M.saveSettings(st);
+        busy(true, '用紙を作成中…'); try { const bytes = await renderReceiptPad(st, { paper: fd.get('paper') || 'A4', copies: Math.max(1, Math.min(30, Number(fd.get('copies') || 5))) }); busy(false); await shareOrDownload(bytes, `purchase_receipt_pad_${fd.get('paper') || 'A4'}.pdf`, 'application/pdf'); } finally { busy(false); } break; }
       case 'ai-save': { const st = await M.getSettings(); st.ai_api_key = (fd.get('ai_api_key') || '').trim(); await M.saveSettings(st); go('#/settings', st.ai_api_key ? 'API キーを保存しました。「接続テスト」で確認してください。' : 'API キーを削除しました'); break; }
       case 'settings-save': { const st = await M.getSettings(); st.importer = { ...st.importer, name: fd.get('name').trim(), name_ja: fd.get('name_ja').trim(), address_lines: fd.get('address_lines').split(/\r?\n/).map((x) => x.trim()).filter(Boolean), phone: fd.get('phone').trim(), mobile: fd.get('mobile').trim(), email: fd.get('email').trim(), contact_person: fd.get('contact_person').trim() };
         st.shipping_method = fd.get('shipping_method').trim(); st.duties_text = fd.get('duties_text').trim();

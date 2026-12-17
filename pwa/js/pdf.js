@@ -324,3 +324,55 @@ export async function renderPackingList(data, paper = 'A4', base = './') {
   footer(L);
   return doc.save();
 }
+
+
+// Printable "fill-in" receipt for sellers who give no receipt (street markets, artists).
+// Product names are pre-printed in English; the seller only writes qty, price and signs.
+export async function renderReceiptPad(settings, { paper = 'A4', copies = 4, items = null } = {}, base = './') {
+  const { PDFDocument, rgb } = globalThis.PDFLib;
+  const doc = await PDFDocument.create();
+  doc.setTitle('Purchase Receipt (blank)'); doc.setAuthor(settings.importer.name || '');
+  doc.registerFontkit(globalThis.fontkit);
+  const reg = await doc.embedFont(await fetchFont(base + 'fonts/DejaVuSans.ttf'), { subset: true });
+  const bold = await doc.embedFont(await fetchFont(base + 'fonts/DejaVuSans-Bold.ttf'), { subset: true });
+  const size = paper === 'Letter' ? LETTER : A4;
+  const list = (items || settings.pad_items || []).filter(Boolean);
+  const black = rgb(0, 0, 0), grey = rgb(0.45, 0.45, 0.45), line = rgb(0.55, 0.55, 0.55);
+  for (let c = 0; c < copies; c++) {
+    const page = doc.addPage(size);
+    const M = mm(14); const W = size[0] - 2 * M; let y = size[1] - mm(16);
+    const txt = (t, x, yy, s = 9, f = reg, color = black) => page.drawText(t, { x, y: yy, size: s, font: f, color });
+    txt('PURCHASE RECEIPT', M, y, 16, bold); txt('(buyer-prepared receipt — please fill in quantity, price and sign)', M + bold.widthOfTextAtSize('PURCHASE RECEIPT', 16) + 10, y + 2, 7.5, reg, grey); y -= 16;
+    txt(`Buyer: ${settings.importer.name || ''}  ${(settings.importer.address_lines || []).join(', ')}`, M, y, 7.5, reg, grey); y -= 10;
+    txt(`Attn: ${settings.importer.contact_person || ''}   Tel: ${settings.importer.phone || ''}   ${settings.importer.email || ''}`, M, y, 7.5, reg, grey); y -= 14;
+    // header fields
+    const field = (label, x, w, yy) => { txt(label, x, yy + 3, 7.5, bold); page.drawLine({ start: { x: x + reg.widthOfTextAtSize(label, 7.5) + 20, y: yy }, end: { x: x + w, y: yy }, thickness: 0.6, color: line }); };
+    field('Date (YYYY-MM-DD):', M, W * 0.48, y); field('Place / City, State:', M + W * 0.52, W * 0.48, y); y -= 18;
+    field('Seller name / shop / artist:', M, W, y); y -= 18;
+    field('Seller phone or email:', M, W * 0.48, y); field('Currency:', M + W * 0.52, W * 0.48, y); txt('USD / THB / CNY', M + W * 0.52 + 60, y + 3, 7, reg, grey); y -= 20;
+    // table
+    const cols = [0.47, 0.11, 0.17, 0.25].map((f) => f * W); const heads = ['Description of goods', 'Qty', 'Unit price', 'Amount'];
+    const rowH = 24;
+    const drawRow = (cells, yy, isHead = false, pre = true) => {
+      let x = M;
+      cells.forEach((t, i) => {
+        page.drawRectangle({ x, y: yy - rowH, width: cols[i], height: rowH, borderColor: line, borderWidth: 0.5, color: isHead ? rgb(0.92, 0.92, 0.92) : undefined });
+        if (t) txt(t, x + 4, yy - 15, 9, isHead ? bold : reg, isHead ? black : (pre ? black : grey));
+        x += cols[i];
+      });
+    };
+    drawRow(heads, y, true); y -= rowH;
+    for (const it of list) { drawRow([it, '', '', ''], y); y -= rowH; }
+    for (let i = 0; i < 4; i++) { drawRow(['', '', '', ''], y); y -= rowH; }
+    // totals
+    drawRow(['', '', 'SUBTOTAL', ''], y); y -= rowH; drawRow(['', '', 'TAX', ''], y); y -= rowH;
+    let x = M; page.drawRectangle({ x: M + cols[0] + cols[1], y: y - rowH, width: cols[2] + cols[3], height: rowH, borderColor: black, borderWidth: 1 });
+    txt('TOTAL', M + cols[0] + cols[1] + 4, y - 15, 10, bold); y -= rowH + 10; void x;
+    txt('Paid by:   [ ] Cash    [ ] Card    [ ] Other', M, y, 9); y -= 22;
+    field('Seller signature:', M, W * 0.48, y); field('Buyer signature:', M + W * 0.52, W * 0.48, y); y -= 16;
+    txt('Keep with the goods. This receipt is used for the Commercial Invoice and Japanese import declaration (FOREST.inc).', M, y, 7, reg, grey);
+    txt('Tick or write the quantity next to the goods bought. Unlisted goods: write the name and material in a blank row.', M, y - 9, 7, reg, grey);
+    txt(`${c + 1} / ${copies}`, size[0] - M - 20, mm(8), 7, reg, grey);
+  }
+  return doc.save();
+}
