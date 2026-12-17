@@ -8,7 +8,7 @@ import { exportBackup, importBackup, importSettings, shareOrDownload, downloadBl
 import { recognizeMany, langsFor } from './ocr.js';
 import { readReceipt, readBusinessCard, suggestHsCodes, testKey, AI_MODEL } from './ai.js';
 
-export const APP_VERSION = '1.11.0';
+export const APP_VERSION = '1.11.1';
 const $ = (sel, root = document) => root.querySelector(sel);
 const h = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const val = (s) => h(s ?? '');
@@ -295,7 +295,7 @@ async function viewReceipt(id) {
         <td><input type="text" class="mini hs" value="${val(it.hs_code)}" data-mirror="items[${items.indexOf(it)}][hs_code]" placeholder="任意"></td></tr>`).join('')}
       <tr><td><strong>合計</strong> <span class="muted small">${r.total ? `支払額: ${fmt(r.total, r.currency)}` : '伝票に合計なし'}${r.subtotal && r.subtotal !== r.total ? ` / 小計 ${fmt(r.subtotal, r.currency)}` : ''}</span></td><td></td><td class="num"><strong id="quick-sum">—</strong> <span id="quick-ok"></span></td></tr></table>
     <div id="quick-discount" hidden class="small" style="margin:6px 0"><span class="muted">値引き後の支払額に合わせる:</span> <button type="button" class="secondary small" data-action="prorate">各行に按分する</button> <span class="muted">または下の「1 行にまとめる」(金額は支払額)</span></div>
-    <div class="row small" style="margin-top:6px;flex-wrap:wrap"><span>通貨: <strong>${h(r.currency) || '未設定'}</strong>${r.currency_auto ? ' <span class="muted">(案件の国から自動)</span>' : ''}</span>
+    <div class="row small" style="margin-top:6px;flex-wrap:wrap"><span>通貨: <strong>${h(r.currency) || '未設定'}</strong>${r.currency_auto ? ` <span class="muted">(${r.currency_auto_from === 'store' ? '店の住所の国' : '案件の国'}から自動)</span>` : ''}</span>
       <span>· 日付: <strong>${h(r.purchase_date) || (r.purchase_date_raw ? `読めず (${h(r.purchase_date_raw)})` : '不明')}</strong></span><span>· 店: <strong>${h(r.store_name) || '不明'}</strong></span></div>
     ${st.ai_api_key ? `<div class="actions"><button type="button" class="secondary small" data-hs="text">🔎 HS コードを AI に提案させる</button><label class="btn secondary small"><input type="file" accept="image/*" multiple data-hs="photo" hidden>📷 商品を撮って HS コード</label></div>
     <div class="progress" data-hs-progress><span class="spinner"></span><span>判定中…</span></div>

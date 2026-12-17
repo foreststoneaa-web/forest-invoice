@@ -21,7 +21,7 @@ Rules:
 - Seller product codes (e.g. "ASCB 240", "RYT01") are copied into description exactly; description_en stays "" unless the goods are identifiable from the text.
 - Wholesale "piece price" rows: when a row lists individual prices for each specimen (e.g. "8 8 6 6 6 6 6 6 4" with a list total $56), the quantity is the COUNT of those prices (9) with unit "pcs", and the amount is the row's final (discounted) total. Several rows of the same mineral are separate lines, each with its own count. Put the list of piece prices in notes.
 - A row like "VERACRUZ AMETHYST FLAT $90" with no piece prices is one item: quantity "1", unit "flat".
-- Do not derive country or currency from assumptions. Report them only when the receipt itself shows them (a "$" sign alone is not enough for USD).
+- Do not derive country or currency from assumptions. Report them only when the receipt itself shows them (a "$" sign alone is not enough for USD). A printed store address that names a city/country (e.g. 廣州市 -> CN, Tucson AZ USA -> US, Bangkok -> TH) DOES establish the country: fill `country` from it.
 - Dates: give purchase_date as YYYY-MM-DD only when the written date is unambiguous; otherwise "" and put the written text in purchase_date_raw.
 - List every uncertainty (unclear handwriting, crossed-out numbers, cut-off lines, several possible readings) in unclear_points in short English sentences.
 - If several images are given they are pages/parts of the same receipt; merge them into one result without duplicating lines that overlap.

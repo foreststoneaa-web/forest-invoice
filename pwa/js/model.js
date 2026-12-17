@@ -127,9 +127,11 @@ export async function applyParsed(receiptId, parsed) {
   // Currency / country: use what the receipt states; otherwise propose the shipment country's
   // currency, marked as automatic so the operator sees it in the quick check.
   const ship = await db.get('shipments', r.shipment_id);
-  const autoCur = !parsed.currency && ship && COUNTRIES[ship.origin_country] ? COUNTRIES[ship.origin_country].currency : '';
+  // the store's own country (from its printed address) beats the shipment's country
+  const country = parsed.country || r.store_country || (ship ? ship.origin_country : '');
+  const autoCur = !parsed.currency && COUNTRIES[country] ? COUNTRIES[country].currency : '';
   const upd = { ...r, store_name: parsed.store_name || r.store_name || '', purchase_date: parsed.purchase_date || '', purchase_date_raw: parsed.purchase_date_raw || '',
-    currency: parsed.currency || autoCur || '', currency_auto: !parsed.currency && !!autoCur, store_country: parsed.country || r.store_country || (ship ? ship.origin_country : ''),
+    currency: parsed.currency || autoCur || '', currency_auto: !parsed.currency && !!autoCur, currency_auto_from: parsed.country ? 'store' : 'shipment', store_country: country,
     receipt_number: parsed.receipt_number || '', subtotal: parsed.subtotal || '', tax: parsed.tax || '', total: parsed.total || '',
     status: 'draft', updated_at: db.now() };
   await db.put('receipts', upd);
