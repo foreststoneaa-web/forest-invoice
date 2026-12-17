@@ -8,7 +8,7 @@ import { exportBackup, importBackup, importSettings, shareOrDownload, downloadBl
 import { recognizeMany, langsFor } from './ocr.js';
 import { readReceipt, testKey, AI_MODEL } from './ai.js';
 
-export const APP_VERSION = '1.3.3';
+export const APP_VERSION = '1.4.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const h = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const val = (s) => h(s ?? '');
@@ -62,6 +62,16 @@ function wireAi(onResult) {
   });
 }
 const costText = (usd) => usd == null ? '' : ` (今回の費用 約 $${usd.toFixed(3)})`;
+
+// Fields the documents cannot do without: label gets "必須", empty inputs turn red until filled.
+function wireRequired() {
+  const check = (el) => {
+    const empty = el.type === 'checkbox' ? !el.checked : !(el.value || '').trim();
+    el.classList.toggle('is-empty', empty);
+  };
+  document.querySelectorAll('[data-req]').forEach((el) => { check(el); el.addEventListener('input', () => check(el)); el.addEventListener('change', () => check(el)); });
+}
+const REQ_LEGEND = '<p class="req-legend">赤い「必須」= 書類 (Commercial Invoice / Packing List) に必要な項目。空欄のままでも保存はできますが、書類は DRAFT になります。</p>';
 
 function wireClipboard() {
   document.querySelectorAll('[data-clip]').forEach((btn) => btn.addEventListener('click', async () => {
@@ -186,17 +196,18 @@ async function viewShipment(id) {
 async function viewShipmentEdit(id) {
   const s = await db.get('shipments', id);
   setHeader('案件情報の編集', `#/shipments/${id}`); setNav('home');
-  render(`<form data-action="shipment-save">
+  render(`<form data-action="shipment-save">${REQ_LEGEND}
   <div class="card"><label>件名</label><input type="text" name="title" value="${val(s.title)}">
     <div class="grid2"><div><label>仕入れ国</label><select name="origin_country">${countryOptions(s.origin_country)}</select></div><div><label>仕向国</label><select name="destination_country">${countryOptions(s.destination_country)}</select></div></div>
     <label>状態</label><select name="status">${Object.entries(M.STATUS_LABEL).map(([v, l]) => `<option value="${v}" ${v === s.status ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
   <div class="card"><h2 style="margin-top:0">貿易条件 (この発送で確認)</h2>
     <label>発送方法</label><input type="text" name="shipping_method" value="${val(s.shipping_method || 'Door-to-Door')}">
-    <label>Incoterms</label><select name="incoterm"><option value="">— 未確認 —</option>${M.INCOTERMS.map((t) => `<option value="${t}" ${t === s.incoterm ? 'selected' : ''}>${t}</option>`).join('')}</select>
-    <label class="check"><input type="checkbox" name="incoterm_confirmed" ${s.incoterm_confirmed ? 'checked' : ''}> 運送会社・発送者と貿易条件を確認した</label>
-    <p class="muted small">会社ルール: 関税・輸入消費税は日本側 (輸入者) 負担。Door-to-Door の場合は DDP か DAP かを運送会社に確認してください。</p></div>
+    <label class="req">Incoterms</label><select name="incoterm" data-req><option value="">— 未確認 —</option>${M.INCOTERMS.map((t) => `<option value="${t}" ${t === s.incoterm ? 'selected' : ''}>${t}</option>`).join('')}</select>
+    <label class="check req"><input type="checkbox" name="incoterm_confirmed" data-req ${s.incoterm_confirmed ? 'checked' : ''}> 運送会社・発送者と貿易条件を確認した</label>
+    <p class="muted small">会社ルール: 関税・輸入消費税は日本側 (輸入者) 負担。この場合は通常 <strong>DAP</strong> (送料は発送側、関税・税は受取側 = FOREST.inc) です。発送会社が「関税込みで請求する」契約なら DDP。迷ったら運送会社に「DAP でよいか」を確認してチェックを入れてください。</p></div>
   <div class="card"><h2 style="margin-top:0">発送者 (Shipper / Exporter)</h2>
-    <label>名称</label><input type="text" name="exporter_name" value="${val(s.exporter_name)}"><label>住所 (改行可)</label><textarea name="exporter_address">${val(s.exporter_address)}</textarea>
+    <p class="muted small">荷物を発送会社に渡す側です。ご自身で持ち込む場合は担当者名 + FOREST.inc と、現地で荷物を引き渡す住所 (フォワーダーや滞在先)。フォワーダーが輸出者になる場合はその会社名・住所。</p>
+    <label class="req">名称</label><input type="text" name="exporter_name" data-req value="${val(s.exporter_name)}" placeholder="例: SHINICHI IKUTA (FOREST.inc)"><label class="req">住所 (改行可)</label><textarea name="exporter_address" data-req>${val(s.exporter_address)}</textarea>
     <label>連絡先・担当</label><input type="text" name="exporter_contact" value="${val(s.exporter_contact)}"></div>
   <div class="card"><h2 style="margin-top:0">運送・インボイス情報</h2><div class="grid2">
     <div><label>運送会社</label><input type="text" name="carrier" value="${val(s.carrier)}"></div><div><label>追跡番号</label><input type="text" name="tracking_no" value="${val(s.tracking_no)}"></div>
@@ -204,6 +215,7 @@ async function viewShipmentEdit(id) {
     <div><label>インボイス日付</label><input type="date" name="invoice_date" value="${val(s.invoice_date)}"></div></div>
     <label>メモ</label><textarea name="notes">${val(s.notes)}</textarea></div>
   <div class="actions"><button type="submit" class="block">保存</button></div></form>`);
+  wireRequired();
 }
 
 async function viewReceiptNew(shipmentId) {
@@ -244,10 +256,10 @@ async function viewReceipt(id) {
   const itemCard = (it, idx) => `<div class="item ${it.confirmed ? '' : 'unconfirmed'} ${it.include_in_invoice ? '' : 'excluded'}">
     <input type="hidden" name="items[${idx}][id]" value="${val(it.id)}">
     <label>品名 (印字どおり)</label><input type="text" name="items[${idx}][description_raw]" value="${val(it.description_raw)}">
-    <label>英語品名 (インボイス用) ${it.description_en ? '' : '<span class="badge warn">未入力</span>'}</label><input type="text" name="items[${idx}][description_en]" value="${val(it.description_en)}">
-    <div class="grid3"><div><label>数量 ${it.qty ? '' : '<span class="badge warn">未印字</span>'}</label><input type="text" name="items[${idx}][qty]" inputmode="decimal" value="${val(it.qty)}"></div>
-      <div><label>単価</label><input type="text" name="items[${idx}][unit_price]" inputmode="decimal" value="${val(it.unit_price)}"></div>
-      <div><label>金額 ${it.amount ? '' : '<span class="badge warn">未印字</span>'}</label><input type="text" name="items[${idx}][amount]" inputmode="decimal" value="${val(it.amount)}"></div>
+    <label class="${it.include_in_invoice ? 'req' : ''}">英語品名 (インボイス用)</label><input type="text" name="items[${idx}][description_en]" ${it.include_in_invoice ? 'data-req' : ''} value="${val(it.description_en)}">
+    <div class="grid3"><div><label class="${it.include_in_invoice ? 'req' : ''}">数量</label><input type="text" name="items[${idx}][qty]" inputmode="decimal" ${it.include_in_invoice ? 'data-req' : ''} value="${val(it.qty)}"></div>
+      <div><label>単価 (任意)</label><input type="text" name="items[${idx}][unit_price]" inputmode="decimal" value="${val(it.unit_price)}"></div>
+      <div><label class="${it.include_in_invoice ? 'req' : ''}">金額</label><input type="text" name="items[${idx}][amount]" inputmode="decimal" ${it.include_in_invoice ? 'data-req' : ''} value="${val(it.amount)}"></div>
       <div><label>単位</label><input type="text" name="items[${idx}][unit]" value="${val(it.unit)}" placeholder="pcs"></div>
       <div><label>箱番号</label><input type="number" name="items[${idx}][package_no]" value="${val(it.package_no)}" min="1"></div>
       <div><label>HS コード (任意)</label><input type="text" name="items[${idx}][hs_code]" value="${val(it.hs_code)}"></div></div>
@@ -267,11 +279,12 @@ async function viewReceipt(id) {
   ${open.length ? `<h2>未確認事項 (${open.length})</h2>${open.map((i) => `<div class="issue"><div>${h(i.message_ja || i.message)}</div><button class="small secondary" data-action="resolve-issue" data-id="${i.id}">済</button></div>`).join('')}` : ''}
   <form data-action="receipt-save" id="receipt-form">
   <h2>領収書の情報</h2>
+  ${REQ_LEGEND}
   <div class="card"><div class="grid2">
-    <div><label>店舗名</label><input type="text" name="store_name" value="${val(r.store_name)}"></div>
+    <div><label class="req">店舗名</label><input type="text" name="store_name" data-req value="${val(r.store_name)}"></div>
     <div><label>店舗の国</label><select name="store_country">${countryOptions(r.store_country, '— 不明 —')}</select></div>
-    <div><label>購入日</label><input type="date" name="purchase_date" value="${val(r.purchase_date)}">${r.purchase_date_raw ? `<div class="small muted">印字: ${h(r.purchase_date_raw)}</div>` : ''}</div>
-    <div><label>通貨 ${r.currency ? '' : '<span class="badge danger">未確定</span>'}</label><select name="currency"><option value="">— 不明 —</option>${M.CURRENCIES.map((c) => `<option value="${c}" ${c === r.currency ? 'selected' : ''}>${c}</option>`).join('')}</select>
+    <div><label class="req">購入日</label><input type="date" name="purchase_date" data-req value="${val(r.purchase_date)}">${r.purchase_date_raw ? `<div class="small muted">印字: ${h(r.purchase_date_raw)}</div>` : ''}</div>
+    <div><label class="req">通貨</label><select name="currency" data-req><option value="">— 不明 —</option>${M.CURRENCIES.map((c) => `<option value="${c}" ${c === r.currency ? 'selected' : ''}>${c}</option>`).join('')}</select>
       ${!r.currency && M.COUNTRIES[s.origin_country] ? `<div class="small muted">案件の国の通貨は ${M.COUNTRIES[s.origin_country].currency} ですが、領収書に表記がないため自動設定していません。</div>` : ''}</div>
     <div><label>領収書番号</label><input type="text" name="receipt_number" value="${val(r.receipt_number)}"></div>
     <div><label>小計</label><input type="text" name="subtotal" inputmode="decimal" value="${val(r.subtotal)}"></div>
@@ -288,7 +301,7 @@ async function viewReceipt(id) {
     <form data-action="receipt-move"><label>別の案件へ移動</label><select name="shipment_id">${ships.map((x) => `<option value="${x.id}" ${x.id === r.shipment_id ? 'selected' : ''}>${h(x.code)}</option>`).join('')}</select><div class="actions"><button class="small secondary">移動</button></div></form>
     <button class="small danger" data-action="receipt-delete" data-confirm="この領収書と明細を削除します。よろしいですか?">領収書を削除</button>
     ${r.raw_text ? `<details style="margin-top:10px"><summary class="small">貼り付けた元テキスト</summary><pre class="small muted" style="white-space:pre-wrap">${h(r.raw_text)}</pre></details>` : ''}</details>`);
-  wireOcr(s.origin_country); wireClipboard();
+  wireOcr(s.origin_country); wireClipboard(); wireRequired();
   wireAi(async (res) => {
     if (items.length && !confirm('現在の明細を AI の読み取り結果で置き換えます。よろしいですか?')) return;
     await db.put('receipts', { ...(await db.get('receipts', id)), source: 'ai', extraction_json: res.raw, extraction_model: res.model, cost_usd: res.cost_usd });
@@ -368,10 +381,10 @@ async function viewSettings() {
   const est = navigator.storage?.estimate ? await navigator.storage.estimate() : null;
   const counts = { shipments: (await db.all('shipments')).length, receipts: (await db.all('receipts')).length, items: (await db.all('items')).length };
   render(`<form data-action="settings-save"><div class="card"><h2 style="margin-top:0">輸入者 (Consignee / Importer)</h2>
-    <label>英語社名</label><input type="text" name="name" value="${val(imp.name)}"><label>日本語社名</label><input type="text" name="name_ja" value="${val(imp.name_ja)}">
-    <label>英語住所 (改行で複数行)</label><textarea name="address_lines">${val(imp.address_lines.join('\n'))}</textarea>
+    <label class="req">英語社名</label><input type="text" name="name" data-req value="${val(imp.name)}"><label>日本語社名</label><input type="text" name="name_ja" value="${val(imp.name_ja)}">
+    <label class="req">英語住所 (改行で複数行)</label><textarea name="address_lines" data-req>${val(imp.address_lines.join('\n'))}</textarea>
     <div class="grid2"><div><label>会社電話</label><input type="text" name="phone" value="${val(imp.phone)}"></div><div><label>携帯電話</label><input type="text" name="mobile" value="${val(imp.mobile)}"></div></div>
-    <label>メール</label><input type="text" name="email" value="${val(imp.email)}"><label>担当者 (英語表記)</label><input type="text" name="contact_person" value="${val(imp.contact_person)}">
+    <label>メール</label><input type="text" name="email" value="${val(imp.email)}"><label class="req">担当者 (英語表記)</label><input type="text" name="contact_person" data-req value="${val(imp.contact_person)}">
     <label>既定の発送方法</label><input type="text" name="shipping_method" value="${val(st.shipping_method)}"><label>関税・税の文言 (書類に印字)</label><input type="text" name="duties_text" value="${val(st.duties_text)}">
     <div class="actions"><button type="submit" class="block">保存</button></div></div></form>
   <div class="card"><h2 style="margin-top:0">🤖 AI 読み取り (有料・使った分だけ)</h2>
@@ -407,6 +420,7 @@ async function viewSettings() {
     <dt>使用容量</dt><dd>${est ? `${Math.round((est.usage || 0) / 1024)} KB` : '不明'}</dd></dl>
     <p class="muted small">ホーム画面に追加して使うと、Safari の一時データ削除の対象になりにくくなります。</p>
     <details><summary class="small">すべてのデータを削除</summary><button class="danger small" data-action="wipe" data-confirm="この iPhone 上のすべての案件・領収書・設定を削除します。元に戻せません。よろしいですか?">削除する</button></details></div>`);
+  wireRequired();
 }
 
 // ----------------------------------------------------------------------------- actions
