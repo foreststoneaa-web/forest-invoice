@@ -119,15 +119,20 @@ export async function applyParsed(receiptId, parsed) {
   await db.delMany('items', oldItems.map((i) => i.id));
   const oldIssues = (await db.byIndex('issues', 'receipt_id', receiptId)).filter((i) => !i.resolved);
   await db.delMany('issues', oldIssues.map((i) => i.id));
+  // Currency / country: use what the receipt states; otherwise propose the shipment country's
+  // currency, marked as automatic so the operator sees it in the quick check.
+  const ship = await db.get('shipments', r.shipment_id);
+  const autoCur = !parsed.currency && ship && COUNTRIES[ship.origin_country] ? COUNTRIES[ship.origin_country].currency : '';
   const upd = { ...r, store_name: parsed.store_name || r.store_name || '', purchase_date: parsed.purchase_date || '', purchase_date_raw: parsed.purchase_date_raw || '',
-    currency: parsed.currency || '', receipt_number: parsed.receipt_number || '', subtotal: parsed.subtotal || '', tax: parsed.tax || '', total: parsed.total || '',
+    currency: parsed.currency || autoCur || '', currency_auto: !parsed.currency && !!autoCur, store_country: parsed.country || r.store_country || (ship ? ship.origin_country : ''),
+    receipt_number: parsed.receipt_number || '', subtotal: parsed.subtotal || '', tax: parsed.tax || '', total: parsed.total || '',
     status: 'draft', updated_at: db.now() };
   await db.put('receipts', upd);
   const issues = [];
   const issue = (kind, message, message_ja, item_id = null) => issues.push({ id: db.newId(), shipment_id: r.shipment_id, receipt_id: receiptId, item_id, kind, message, message_ja, resolved: false, created_at: db.now() });
   if (!parsed.store_name) issue('store_unknown', 'Store name could not be read.', '店舗名が読み取れませんでした。');
   if (!parsed.purchase_date) issue('date_unknown', 'Purchase date is missing or ambiguous' + (parsed.purchase_date_raw ? ` (printed: ${parsed.purchase_date_raw})` : '') + '.', '購入日が無いか曖昧です' + (parsed.purchase_date_raw ? ` (印字: ${parsed.purchase_date_raw})` : '') + '。日付欄で確定してください。');
-  if (!parsed.currency) issue('currency_unknown', 'Currency is not stated on the receipt. Select it manually.', '通貨の表記がありません。通貨欄で選んでください。');
+  if (!parsed.currency && !autoCur) issue('currency_unknown', 'Currency is not stated on the receipt. Select it manually.', '通貨の表記がありません。通貨欄で選んでください。');
   if (parsed.total === null || parsed.total === undefined) issue('total_unknown', 'Grand total could not be read.', '合計金額が読み取れませんでした。');
   for (const p of parsed.unclear_points) issue('unclear', p, jaUnclear(p));
   const items = [];
@@ -218,7 +223,12 @@ export async function saveReceipt(receiptId, fields, itemRows, { confirm = false
     else if (is.kind === 'store_unknown') ok = !!upd.store_name; else if (is.kind === 'total_unknown') ok = !!upd.total;
     if (ok) changed.push({ ...is, resolved: true, resolved_at: db.now() });
   }
+  if (confirm) {
+    // the operator has checked the receipt: every remaining note for it is closed
+    for (const is of issues) if (!is.resolved && !changed.find((c) => c.id === is.id)) changed.push({ ...is, resolved: true, resolved_at: db.now() });
+  }
   if (changed.length) await db.putMany('issues', changed);
+  if (confirm) upd.currency_auto = false;
   upd.status = confirm ? 'confirmed' : (r.status === 'confirmed' ? 'draft' : r.status);
   await db.put('receipts', upd);
   return upd;

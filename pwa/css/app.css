@@ -99,3 +99,6 @@ textarea.paste { font-family: ui-monospace, Menlo, monospace; font-size: 14px; m
 .req::after { content: " 必須"; color: var(--danger); font-size: 11px; font-weight: 700; margin-left: 4px; }
 .is-empty { border-color: var(--danger) !important; background: var(--danger-weak) !important; }
 .req-legend { font-size: 12px; color: var(--danger); margin: 0 0 8px; }
+
+table.quick td, table.quick th { padding: 6px 4px; }
+table.quick input.mini { width: 84px; min-height: 36px; padding: 6px 8px; font-size: 16px; text-align: right; }

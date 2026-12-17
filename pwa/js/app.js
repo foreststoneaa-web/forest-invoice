@@ -8,7 +8,7 @@ import { exportBackup, importBackup, importSettings, shareOrDownload, downloadBl
 import { recognizeMany, langsFor } from './ocr.js';
 import { readReceipt, readBusinessCard, testKey, AI_MODEL } from './ai.js';
 
-export const APP_VERSION = '1.5.0';
+export const APP_VERSION = '1.6.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const h = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const val = (s) => h(s ?? '');
@@ -284,8 +284,21 @@ async function viewReceipt(id) {
     ${it.notes ? `<div class="small muted" style="margin-top:6px">メモ: ${h(it.notes)}</div>` : ''}<input type="hidden" name="items[${idx}][notes]" value="${val(it.notes)}">
     <div class="row" style="flex-wrap:wrap"><label class="check"><input type="checkbox" name="items[${idx}][include_in_invoice]" ${it.include_in_invoice ? 'checked' : ''}> インボイスに含める</label>
       <label class="check"><input type="checkbox" name="items[${idx}][confirmed]" ${it.confirmed ? 'checked' : ''}> 原本と照合した</label><label class="check"><input type="checkbox" name="items[${idx}][delete]"> 削除</label></div></div>`;
+  const inc = items.filter((it) => it.include_in_invoice);
+  const quick = inc.length ? `<div class="card" id="quick">
+    <strong>✅ かんたん確認</strong> <span class="muted small">数量と金額だけ紙と見比べて、合っていれば OK。ほかは触らなくて構いません。</span>
+    <table class="quick"><tr><th>品名</th><th class="num">数量</th><th class="num">金額</th></tr>
+      ${inc.map((it, i) => `<tr><td>${h(it.description_en || it.description_raw)}</td>
+        <td class="num"><input type="text" inputmode="decimal" class="mini ${it.qty ? '' : 'is-empty'}" value="${val(it.qty)}" data-mirror="items[${items.indexOf(it)}][qty]" placeholder="数"></td>
+        <td class="num"><input type="text" inputmode="decimal" class="mini ${it.amount ? '' : 'is-empty'}" value="${val(it.amount)}" data-mirror="items[${items.indexOf(it)}][amount]" placeholder="金額"></td></tr>`).join('')}
+      <tr><td><strong>合計</strong> <span class="muted small">${r.total ? `伝票: ${fmt(r.total, r.currency)}` : '伝票に合計なし'}</span></td><td></td><td class="num"><strong id="quick-sum">—</strong> <span id="quick-ok"></span></td></tr></table>
+    <div class="row small" style="margin-top:6px;flex-wrap:wrap"><span>通貨: <strong>${h(r.currency) || '未設定'}</strong>${r.currency_auto ? ' <span class="muted">(案件の国から自動)</span>' : ''}</span>
+      <span>· 日付: <strong>${h(r.purchase_date) || (r.purchase_date_raw ? `読めず (${h(r.purchase_date_raw)})` : '不明')}</strong></span><span>· 店: <strong>${h(r.store_name) || '不明'}</strong></span></div>
+    <div class="actions"><button type="submit" name="action" value="confirm" form="receipt-form" class="block">✅ これで OK (確認済みにして案件へ戻る)</button></div>
+    <p class="muted small" style="margin:0">日付や店名を直したいときは下の欄で。赤い欄は空欄です。</p></div>` : '';
   render(`
   ${items.length ? '' : '<div class="flash">明細はまだありません。下の貼り付け欄か「明細を手入力で追加」で登録してください。</div>'}
+  ${quick}
   ${r.source === 'paste' ? '<p class="muted small">この明細は貼り付けたテキストから作成したものです (画像の読み取りではありません)。必ず原本と照合してください。</p>' : ''}
   ${r.source === 'ai' ? `<p class="muted small">この明細は AI (${h(r.extraction_model || AI_MODEL)}) が写真から読み取ったものです${r.cost_usd != null ? ` · 費用 約 $${Number(r.cost_usd).toFixed(3)}` : ''}。必ず原本と照合してください。</p>` : ''}
   ${st.ai_api_key ? `<details class="card" ${items.length ? '' : 'open'}><summary>🤖 AI で写真から読み直す (有料)</summary><p class="muted small">${items.length ? '現在の明細は置き換えられます。' : ''}長いレシートは複数枚を選択。</p>
@@ -294,7 +307,7 @@ async function viewReceipt(id) {
   <details class="card" ${items.length ? '' : 'open'}><summary>📋 レシートの文字を貼り付けて明細を作る</summary>
     <p class="muted small">カメラ/写真のテキスト認識 → すべて選択 → コピー → 下に貼り付け。${items.length ? '現在の明細は置き換えられます。' : ''}</p>
     <form data-action="receipt-reparse" ${items.length ? 'data-confirm="現在の明細を貼り付けた内容で置き換えます。よろしいですか?"' : ''}><div class="actions"><button type="button" class="secondary block" data-clip>📋 コピーした文字をここに貼り付ける</button></div><textarea name="text" class="paste" placeholder="ここに貼り付け"></textarea><div class="actions"><button class="secondary">明細に変換</button></div></form></details>
-  ${open.length ? `<h2>未確認事項 (${open.length})</h2>${open.map((i) => `<div class="issue"><div>${h(i.message_ja || i.message)}</div><button class="small secondary" data-action="resolve-issue" data-id="${i.id}">済</button></div>`).join('')}` : ''}
+  ${open.length ? `<details class="card"><summary>📝 読み取り時のメモ (${open.length}) — 「これで OK」を押すと自動で消えます</summary>${open.map((i) => `<div class="issue"><div>${h(i.message_ja || i.message)}</div><button class="small secondary" data-action="resolve-issue" data-id="${i.id}">済</button></div>`).join('')}</details>` : ''}
   <form data-action="receipt-save" id="receipt-form">
   <h2>領収書の情報</h2>
   ${REQ_LEGEND}
@@ -320,6 +333,19 @@ async function viewReceipt(id) {
     <button class="small danger" data-action="receipt-delete" data-confirm="この領収書と明細を削除します。よろしいですか?">領収書を削除</button>
     ${r.raw_text ? `<details style="margin-top:10px"><summary class="small">貼り付けた元テキスト</summary><pre class="small muted" style="white-space:pre-wrap">${h(r.raw_text)}</pre></details>` : ''}</details>`);
   wireOcr(s.origin_country); wireClipboard(); wireRequired();
+  const recalc = () => {
+    const sumEl = $('#quick-sum'); if (!sumEl) return;
+    const vals = Array.from(document.querySelectorAll('#quick input[data-mirror$="[amount]"]')).map((e) => e.value);
+    const total = vals.reduce((a, v) => { const n = parseFloat(String(v).replace(/[^0-9.\-]/g, '')); return a + (isNaN(n) ? 0 : n); }, 0);
+    sumEl.textContent = fmt(total, r.currency);
+    const printed = parseFloat(String(r.subtotal || r.total || '').replace(/[^0-9.\-]/g, ''));
+    const ok = $('#quick-ok'); if (!ok) return;
+    if (isNaN(printed)) ok.textContent = ''; else if (Math.abs(printed - total) < 0.011) { ok.textContent = '✓ 伝票と一致'; ok.className = 'ok-text'; } else { ok.textContent = `✗ 伝票 ${fmt(printed, r.currency)} と差 ${fmt(total - printed, r.currency)}`; ok.className = 'badge danger'; }
+  };
+  document.querySelectorAll('#quick input[data-mirror]').forEach((el) => {
+    el.addEventListener('input', () => { const target = document.querySelector(`[name="${el.dataset.mirror}"]`); if (target) { target.value = el.value; target.dispatchEvent(new Event('input')); } el.classList.toggle('is-empty', !el.value.trim()); recalc(); });
+  });
+  recalc();
   wireAi(async (res) => {
     if (items.length && !confirm('現在の明細を AI の読み取り結果で置き換えます。よろしいですか?')) return;
     await db.put('receipts', { ...(await db.get('receipts', id)), source: 'ai', extraction_json: res.raw, extraction_model: res.model, cost_usd: res.cost_usd });
