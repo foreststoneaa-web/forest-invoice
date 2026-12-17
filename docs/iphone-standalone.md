@@ -9,11 +9,12 @@
 リポジトリにはプログラムだけが入っており、住所・電話などの個人情報と仕入れデータは入っていません (入れない設計にしています)。
 
 1. GitHub でこのリポジトリを開く → **Settings** → 一番下 **Danger Zone** → **Change visibility** → **Make public**。
-2. **Settings** → 左メニュー **Pages** → *Build and deployment* の **Source** を **「GitHub Actions」** にする。
-   (`.github/workflows/pages.yml` が `pwa/` を配信します。初回は **Actions** タブ → 「Deploy iPhone app」→ **Run workflow** で手動実行)
-3. 1〜2 分待つと Actions の実行結果と Settings → Pages に URL が出ます。アプリのアドレスは次です。
+2. **Settings** → 左メニュー **Pages** → *Build and deployment* の **Source** を「Deploy from a branch」、
+   **Branch** を `claude/bold-allen-ijbvs6` (または `main`)、フォルダを **`/ (root)`** にして **Save**。
+   ブラウザの自動翻訳が有効だとブランチ欄が表示されないことがあります。その場合は翻訳をオフ (英語表示) にしてください。
+3. 1〜2 分待つと、同じページ上部に URL が出ます。アプリのアドレスは次の形です。
 
-   `https://foreststoneaa-web.github.io/forest-invoice/`
+   `https://foreststoneaa-web.github.io/forest-invoice/pwa/`
 
 リポジトリを公開にしたくない場合は、Cloudflare Pages や Netlify (どちらも無料枠あり) に GitHub を接続し、
 公開ディレクトリを `pwa` にすれば非公開リポジトリのままでも配信できます。
