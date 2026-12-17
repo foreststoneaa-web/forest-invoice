@@ -8,7 +8,7 @@ import { exportBackup, importBackup, importSettings, shareOrDownload, downloadBl
 import { recognizeMany, langsFor } from './ocr.js';
 import { readReceipt, testKey, AI_MODEL } from './ai.js';
 
-export const APP_VERSION = '1.3.0';
+export const APP_VERSION = '1.3.1';
 const $ = (sel, root = document) => root.querySelector(sel);
 const h = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const val = (s) => h(s ?? '');
@@ -314,6 +314,41 @@ async function viewPaste(query) {
   wireClipboard();
 }
 
+// PC side: paste the API key, get a QR code that the iPhone camera opens (nothing is sent anywhere:
+// the key travels only inside the QR / URL fragment, which browsers never send to the server).
+async function viewKeyQr() {
+  setHeader('API キーを iPhone に渡す (QR)', '#/settings'); setNav('settings');
+  render(`<div class="card"><p class="small">PC のブラウザでこの画面を開き、Claude の API キーを下に貼り付けると QR コードが出ます。iPhone の <strong>カメラ</strong> でそれを読み取り、出てきたリンクを開くと「キーをコピー」ボタンが表示されます。キーはどこにも送信されません。</p>
+    <label>API キー</label><input type="text" id="qr-key" autocomplete="off" placeholder="sk-ant-…"><div class="actions"><button type="button" class="block" id="qr-make">QR コードを作る</button></div>
+    <div id="qr-out" style="text-align:center;margin-top:12px"></div></div>`);
+  $('#qr-make').addEventListener('click', async () => {
+    const key = ($('#qr-key').value || '').trim(); if (!key) { toast('キーを貼り付けてください', 'error'); return; }
+    if (!globalThis.qrcode) await new Promise((res, rej) => { const sc = document.createElement('script'); sc.src = 'vendor/qrcode.js'; sc.onload = res; sc.onerror = rej; document.head.appendChild(sc); });
+    const url = new URL(location.href); url.hash = '#/setkey?key=' + encodeURIComponent(key);
+    try {
+      const q = globalThis.qrcode(0, 'M'); q.addData(url.toString()); q.make();
+      $('#qr-out').innerHTML = q.createSvgTag({ cellSize: 4, margin: 8, scalable: true }) + '<p class="muted small">iPhone のカメラをかざす → 上に出る黄色のリンクをタップ → 「キーをコピー」</p>';
+      const svg = $('#qr-out svg'); if (svg) { svg.style.width = '320px'; svg.style.maxWidth = '100%'; svg.style.height = 'auto'; svg.style.background = '#fff'; }
+    } catch (e) { toast('QR を作れませんでした: ' + e.message, 'error'); }
+  });
+}
+
+// iPhone side (opened from the QR): copy the key into the clipboard, or save it into this browser's app data.
+async function viewSetKey(query) {
+  setHeader('API キーの受け取り', '#/settings'); setNav('settings');
+  const key = (query.get('key') || '').trim();
+  try { history.replaceState(null, '', location.pathname + '#/setkey'); } catch { /* ignore */ }
+  if (!key) return render('<div class="card">キーが含まれていません。PC 側で QR コードを作り直してください。</div>');
+  const masked = key.slice(0, 12) + '…' + key.slice(-4);
+  render(`<div class="card"><p>API キーを受け取りました: <code>${h(masked)}</code></p>
+    <p class="small muted">この画面が <strong>Safari</strong> で開いている場合は「キーをコピー」を押し、ホーム画面の FOREST Inv を開いて 設定 → AI 読み取りの欄に <strong>ペースト</strong> → 保存 → 接続テスト。<br>この画面自体が FOREST Inv (ホーム画面のアプリ) で開いているなら「このアプリに保存」だけで完了です。</p>
+    <div class="actions"><button type="button" class="block" id="key-copy">📋 キーをコピー</button></div>
+    <div class="actions"><button type="button" class="secondary block" id="key-save">このアプリに保存</button></div>
+    <textarea id="key-text" class="paste" readonly style="min-height:80px">${h(key)}</textarea><p class="muted small">コピーできない場合は上の欄を長押し → すべて選択 → コピー。</p></div>`);
+  $('#key-copy').addEventListener('click', async () => { try { await navigator.clipboard.writeText(key); toast('コピーしました。FOREST Inv の設定画面でペーストしてください。', 'info', 6000); } catch { $('#key-text').select(); toast('欄を長押しして「すべて選択」→「コピー」してください。', 'error', 6000); } });
+  $('#key-save').addEventListener('click', async () => { const st = await M.getSettings(); st.ai_api_key = key; await M.saveSettings(st); go('#/settings', 'API キーを保存しました。「接続テスト」で確認してください。'); });
+}
+
 async function viewStores() {
   setHeader('店舗 (仕入れ先)', '#/'); setNav('stores');
   const receipts = await db.all('receipts');
@@ -345,7 +380,9 @@ async function viewSettings() {
       <li>platform.claude.com を開き、アカウントを作る (claude.ai とは別の「開発者向け」アカウント)</li>
       <li>左メニュー <strong>Billing</strong> でカードを登録し、前払いクレジットを入れる (まず $5〜10 で十分)</li>
       <li>左メニュー <strong>API Keys</strong> → <strong>Create Key</strong> → 表示された <code>sk-ant-…</code> をコピー (この画面を閉じると二度と表示されません)</li>
-      <li>下の欄に貼り付けて保存 → 「接続テスト」</li></ol></details>
+      <li>下の欄に貼り付けて保存 → 「接続テスト」</li></ol>
+      <p class="small">PC で作ったキーを iPhone に渡すには: PC のブラウザで <strong>このアプリの「設定 → QR で渡す」</strong> を開いてキーを貼る → iPhone のカメラで QR を読む → 「キーをコピー」。</p></details>
+    <div class="actions"><a class="btn secondary small" href="#/key-qr">QR で渡す (PC で開く)</a></div>
     <form data-action="ai-save"><label>Claude API キー</label><input type="password" name="ai_api_key" value="${val(st.ai_api_key || '')}" autocomplete="off" placeholder="sk-ant-…">
       <div class="actions"><button type="submit" class="secondary grow">保存</button><button type="button" class="secondary grow" data-action="ai-test">接続テスト</button>${st.ai_api_key ? '<button type="button" class="danger small" data-action="ai-clear">削除</button>' : ''}</div></form>
     <p class="muted small">モデル: ${AI_MODEL}。使った量は platform.claude.com の Usage で確認できます。</p></div>
@@ -473,6 +510,8 @@ async function route() {
   try {
     if (!p.length) return await viewHome();
     if (p[0] === 'paste') return await viewPaste(query);
+    if (p[0] === 'key-qr') return await viewKeyQr();
+    if (p[0] === 'setkey') return await viewSetKey(query);
     if (p[0] === 'shipments' && p[1] === 'new') return await viewShipmentNew();
     if (p[0] === 'shipments' && p[2] === 'edit') return await viewShipmentEdit(p[1]);
     if (p[0] === 'shipments' && p[2] === 'receipts' && p[3] === 'new') return await viewReceiptNew(p[1]);
