@@ -376,3 +376,97 @@ export async function renderReceiptPad(settings, { paper = 'A4', copies = 4, ite
   }
   return doc.save();
 }
+
+
+function fitText(text, font, size, maxW) {
+  let t = String(text || '');
+  if (font.widthOfTextAtSize(t, size) <= maxW) return t;
+  while (t.length > 1 && font.widthOfTextAtSize(t + '…', size) > maxW) t = t.slice(0, -1);
+  return t + '…';
+}
+
+// Quarter-page version: 4 small receipts per sheet (cut along the dotted lines).
+// For street stalls and small sellers where only a few items are bought.
+export async function renderReceiptPadQuarter(settings, { paper = 'A4', sheets = 2, items = null, rows = 7 } = {}, base = './') {
+  const { PDFDocument, rgb } = globalThis.PDFLib;
+  const doc = await PDFDocument.create();
+  doc.setTitle('Purchase Receipt (small, 4 per sheet)'); doc.setAuthor(settings.importer.name || '');
+  doc.registerFontkit(globalThis.fontkit);
+  const reg = await doc.embedFont(await fetchFont(base + 'fonts/DejaVuSans.ttf'), { subset: true });
+  const bold = await doc.embedFont(await fetchFont(base + 'fonts/DejaVuSans-Bold.ttf'), { subset: true });
+  const size = paper === 'Letter' ? LETTER : A4;
+  const list = (items || settings.pad_items || []).filter(Boolean).slice(0, rows);
+  const black = rgb(0, 0, 0), grey = rgb(0.45, 0.45, 0.45), line = rgb(0.6, 0.6, 0.6);
+  const cutLine = (page, x1, y1, x2, y2) => page.drawLine({ start: { x: x1, y: y1 }, end: { x: x2, y: y2 }, thickness: 0.4, color: grey, dashArray: [3, 3] });
+  for (let sIdx = 0; sIdx < sheets; sIdx++) {
+    const page = doc.addPage(size);
+    const halfW = size[0] / 2, halfH = size[1] / 2;
+    cutLine(page, halfW, 0, halfW, size[1]); cutLine(page, 0, halfH, size[0], halfH);
+    for (const [ox, oy] of [[0, halfH], [halfW, halfH], [0, 0], [halfW, 0]]) {
+      const M = mm(7); const x0 = ox + M, W = halfW - 2 * M; let y = oy + halfH - mm(8);
+      const txt = (t, x, yy, sz = 7.5, f = reg, color = black) => page.drawText(t, { x, y: yy, size: sz, font: f, color });
+      const fieldLine = (label, x, w, yy) => { txt(label, x, yy + 2.5, 6.5, bold); page.drawLine({ start: { x: x + bold.widthOfTextAtSize(label, 6.5) + 4, y: yy }, end: { x: x + w, y: yy }, thickness: 0.5, color: line }); };
+      txt('PURCHASE RECEIPT', x0, y, 11, bold); txt('fill in qty, price, sign', x0 + bold.widthOfTextAtSize('PURCHASE RECEIPT', 11) + 6, y + 1, 6, reg, grey); y -= 9;
+      txt(`Buyer: ${settings.importer.name || ''} (${settings.importer.contact_person || ''})  ${settings.importer.email || ''}`, x0, y, 6, reg, grey); y -= 7;
+      txt((settings.importer.address_lines || []).join(', '), x0, y, 6, reg, grey); y -= 11;
+      fieldLine('Date:', x0, W * 0.46, y); fieldLine('Place:', x0 + W * 0.52, W * 0.48, y); y -= 13;
+      fieldLine('Seller / shop:', x0, W, y); y -= 13;
+      fieldLine('Phone / email:', x0, W * 0.62, y); txt('Currency:', x0 + W * 0.66, y + 2.5, 6.5, bold); txt('USD THB CNY', x0 + W * 0.66 + 34, y + 2.5, 6, reg, grey); y -= 12;
+      const cols = [0.5, 0.12, 0.18, 0.2].map((f) => f * W); const rowH = 17;
+      const drawRow = (cells, yy, isHead = false, boldText = false) => {
+        let x = x0;
+        cells.forEach((t, i) => {
+          page.drawRectangle({ x, y: yy - rowH, width: cols[i], height: rowH, borderColor: line, borderWidth: 0.45, color: isHead ? rgb(0.92, 0.92, 0.92) : undefined });
+          if (t) txt(fitText(t, isHead || boldText ? bold : reg, 6.5, cols[i] - 5), x + 2.5, yy - 11.5, 6.5, isHead || boldText ? bold : reg);
+          x += cols[i];
+        });
+      };
+      drawRow(['Description of goods', 'Qty', 'Unit price', 'Amount'], y, true); y -= rowH;
+      for (const it of list) { drawRow([it, '', '', ''], y); y -= rowH; }
+      for (let i = 0; i < 2; i++) { drawRow(['', '', '', ''], y); y -= rowH; }
+      drawRow(['', '', 'TOTAL', ''], y, false, true); y -= rowH + 7;
+      txt('Paid by:  [ ] Cash   [ ] Card', x0, y, 7); y -= 15;
+      fieldLine('Seller signature:', x0, W * 0.6, y); y -= 10;
+      txt('Unlisted goods: write name + material in a blank row. Keep with the goods (FOREST.inc import record).', x0, y, 5.2, reg, grey);
+    }
+    page.drawText(`${sIdx + 1} / ${sheets}`, { x: size[0] - mm(12), y: mm(4), size: 6, font: reg, color: grey });
+  }
+  return doc.save();
+}
+
+
+// Business-card sheets: 10 cards per A4 (2 x 5, 91 x 55 mm, A-one 51002 layout: 14 mm left, 11 mm top margin).
+// Minimal fields only; the item names are written by hand.
+export async function renderReceiptCards(settings, { sheets = 1 } = {}, base = './') {
+  const { PDFDocument, rgb } = globalThis.PDFLib;
+  const doc = await PDFDocument.create();
+  doc.setTitle('Purchase Receipt (business-card size)'); doc.setAuthor(settings.importer.name || '');
+  doc.registerFontkit(globalThis.fontkit);
+  const reg = await doc.embedFont(await fetchFont(base + 'fonts/DejaVuSans.ttf'), { subset: true });
+  const bold = await doc.embedFont(await fetchFont(base + 'fonts/DejaVuSans-Bold.ttf'), { subset: true });
+  const size = A4; const cardW = mm(91), cardH = mm(55), left = mm(14), top = mm(11);
+  const black = rgb(0, 0, 0), grey = rgb(0.45, 0.45, 0.45), line = rgb(0.55, 0.55, 0.55);
+  for (let sIdx = 0; sIdx < sheets; sIdx++) {
+    const page = doc.addPage(size);
+    for (let r = 0; r < 5; r++) for (let c = 0; c < 2; c++) {
+      const ox = left + c * cardW, oyTop = size[1] - top - r * cardH;
+      const M = mm(3); const x0 = ox + M, W = cardW - 2 * M; let y = oyTop - M - 7;
+      const txt = (t, x, yy, sz = 6.5, f = reg, color = black) => page.drawText(t, { x, y: yy, size: sz, font: f, color });
+      const fl = (label, x, w, yy, lsz = 6) => { txt(label, x, yy + 2, lsz, bold); page.drawLine({ start: { x: x + bold.widthOfTextAtSize(label, lsz) + 3, y: yy }, end: { x: x + w, y: yy }, thickness: 0.45, color: line }); };
+      // faint card outline (cut guide) only on the outer edge: card stock is pre-cut, so keep it very light
+      page.drawRectangle({ x: ox, y: oyTop - cardH, width: cardW, height: cardH, borderColor: rgb(0.85, 0.85, 0.85), borderWidth: 0.3 });
+      txt('PURCHASE RECEIPT', x0, y, 8, bold); txt(`${settings.importer.name || ''} · ${settings.importer.contact_person || ''}`, x0 + bold.widthOfTextAtSize('PURCHASE RECEIPT', 8) + 5, y + 0.5, 5.5, reg, grey); y -= 10;
+      fl('Date:', x0, W * 0.44, y); fl('Place:', x0 + W * 0.48, W * 0.52, y); y -= 11;
+      fl('Seller / tel:', x0, W, y); y -= 10;
+      const cols = [0.52, 0.14, 0.34].map((f) => f * W); const rowH = 12.5;
+      const row = (cells, yy, head = false) => { let x = x0; cells.forEach((t, i) => { page.drawRectangle({ x, y: yy - rowH, width: cols[i], height: rowH, borderColor: line, borderWidth: 0.4, color: head ? rgb(0.93, 0.93, 0.93) : undefined }); if (t) txt(t, x + 2, yy - 8.5, 5.8, head ? bold : reg); x += cols[i]; }); };
+      row(['Item (name, material)', 'Qty', 'Price / Amount'], y, true); y -= rowH;
+      for (let i = 0; i < 3; i++) { row(['', '', ''], y); y -= rowH; }
+      row(['', 'TOTAL', ''], y); y -= rowH + 6;
+      txt('Paid: [ ] Cash [ ] Card    Currency: USD / THB / CNY', x0, y, 5.5); y -= 11;
+      fl('Seller signature:', x0, W * 0.62, y);
+      txt('FOREST.inc import record', x0 + W * 0.66, y + 2, 4.8, reg, grey);
+    }
+  }
+  return doc.save();
+}
