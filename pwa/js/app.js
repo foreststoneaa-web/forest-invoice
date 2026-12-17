@@ -8,7 +8,7 @@ import { exportBackup, importBackup, importSettings, shareOrDownload, downloadBl
 import { recognizeMany, langsFor } from './ocr.js';
 import { readReceipt, testKey, AI_MODEL } from './ai.js';
 
-export const APP_VERSION = '1.4.1';
+export const APP_VERSION = '1.4.2';
 const $ = (sel, root = document) => root.querySelector(sel);
 const h = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const val = (s) => h(s ?? '');
@@ -71,7 +71,7 @@ function wireRequired() {
   };
   document.querySelectorAll('[data-req]').forEach((el) => { check(el); el.addEventListener('input', () => check(el)); el.addEventListener('change', () => check(el)); });
 }
-const REQ_LEGEND = '<p class="req-legend">赤い「必須」= 書類 (Commercial Invoice / Packing List) に必要な項目。空欄のままでも保存はできますが、書類は DRAFT になります。</p>';
+const REQ_LEGEND = '<p class="req-legend">赤い「必須」= インボイスを作るのに最低限必要な項目だけです。ほかは空欄でも構いません。</p>';
 
 function wireClipboard() {
   document.querySelectorAll('[data-clip]').forEach((btn) => btn.addEventListener('click', async () => {
@@ -281,9 +281,9 @@ async function viewReceipt(id) {
   <h2>領収書の情報</h2>
   ${REQ_LEGEND}
   <div class="card"><div class="grid2">
-    <div><label class="req">店舗名</label><input type="text" name="store_name" data-req value="${val(r.store_name)}"></div>
+    <div><label>店舗名</label><input type="text" name="store_name" value="${val(r.store_name)}"></div>
     <div><label>店舗の国</label><select name="store_country">${countryOptions(r.store_country, '— 不明 —')}</select></div>
-    <div><label class="req">購入日</label><input type="date" name="purchase_date" data-req value="${val(r.purchase_date)}">${r.purchase_date_raw ? `<div class="small muted">印字: ${h(r.purchase_date_raw)}</div>` : ''}</div>
+    <div><label>購入日</label><input type="date" name="purchase_date" value="${val(r.purchase_date)}">${r.purchase_date_raw ? `<div class="small muted">印字: ${h(r.purchase_date_raw)}</div>` : ''}</div>
     <div><label class="req">通貨</label><select name="currency" data-req><option value="">— 不明 —</option>${M.CURRENCIES.map((c) => `<option value="${c}" ${c === r.currency ? 'selected' : ''}>${c}</option>`).join('')}</select>
       ${!r.currency && M.COUNTRIES[s.origin_country] ? `<div class="small muted">案件の国の通貨は ${M.COUNTRIES[s.origin_country].currency} ですが、領収書に表記がないため自動設定していません。</div>` : ''}</div>
     <div><label>領収書番号</label><input type="text" name="receipt_number" value="${val(r.receipt_number)}"></div>
