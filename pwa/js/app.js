@@ -8,7 +8,7 @@ import { exportBackup, importBackup, importSettings, shareOrDownload, downloadBl
 import { recognizeMany, langsFor } from './ocr.js';
 import { readReceipt, readBusinessCard, suggestHsCodes, testKey, AI_MODEL } from './ai.js';
 
-export const APP_VERSION = '1.8.0';
+export const APP_VERSION = '1.8.1';
 const $ = (sel, root = document) => root.querySelector(sel);
 const h = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const val = (s) => h(s ?? '');
@@ -183,7 +183,7 @@ async function viewShipment(id) {
 
   <h2 id="documents">書類出力</h2>
   <div class="card"><form data-action="doc-generate">
-    <label>書類</label><select name="doc_type"><option value="commercial_invoice">Commercial Invoice (PDF)</option><option value="packing_list">Packing List (PDF)</option><option value="excel">Excel (Invoice + Packing List + 仕入明細)</option></select>
+    <label>書類</label><select name="doc_type"><option value="both">📄 Invoice + Packing List を 1 つの PDF に (発送会社に渡す用・おすすめ)</option><option value="commercial_invoice">Commercial Invoice だけ (PDF)</option><option value="packing_list">Packing List だけ (PDF)</option><option value="excel">Excel (打ち直し用・控え: Invoice / Packing List / 仕入明細 / メモ)</option></select>
     <label>用紙 (PDF)</label><select name="paper"><option value="A4">A4</option><option value="Letter">US Letter</option></select>
     <div class="actions"><button type="submit" class="block">最新版を作成して共有 / 印刷</button></div></form>
     <p class="muted small">作成すると共有シートが開きます。「プリント」で AirPrint 対応プリンターに印刷、「"ファイル"に保存」で保存できます。領収書を追加・修正した後にもう一度押すと新しい版 (Rev.) になります。</p>
@@ -516,6 +516,13 @@ async function generateDocument(shipmentId, docType, paper) {
     let bytes, filename, mime;
     if (docType === 'excel') { bytes = buildWorkbook(data); filename = `${safe}_documents_v${version}${draft}.xlsx`; mime = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'; }
     else if (docType === 'commercial_invoice') { bytes = await renderCommercialInvoice(data, paper); filename = `${safe}_commercial_invoice_v${version}_${paper}${draft}.pdf`; mime = 'application/pdf'; }
+    else if (docType === 'both') {
+      const { PDFDocument } = globalThis.PDFLib;
+      const inv = await PDFDocument.load(await renderCommercialInvoice(data, paper)); const pl = await PDFDocument.load(await renderPackingList(data, paper));
+      const merged = await PDFDocument.create(); merged.setTitle(`Commercial Invoice & Packing List ${data.invoice_no}`);
+      for (const src of [inv, pl]) { const pages = await merged.copyPages(src, src.getPageIndices()); pages.forEach((pg) => merged.addPage(pg)); }
+      bytes = await merged.save(); filename = `${safe}_invoice_packing_list_v${version}_${paper}${draft}.pdf`; mime = 'application/pdf';
+    }
     else { bytes = await renderPackingList(data, paper); filename = `${safe}_packing_list_v${version}_${paper}${draft}.pdf`; mime = 'application/pdf'; }
     const summary = data.totals.map((t) => `${t.currency} ${fmt(t.amount, t.currency)}`).join(', ') || 'no lines';
     const rec = { id: db.newId(), shipment_id: shipmentId, doc_type: docType, version, paper: docType === 'excel' ? '' : paper, filename, mime, bytes: bytes instanceof Uint8Array ? bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) : bytes, is_draft: data.is_draft, summary, created_at: db.now() };

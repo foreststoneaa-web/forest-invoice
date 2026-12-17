@@ -11,7 +11,7 @@ export const COUNTRIES = {
 export const INCOTERMS = ['DDP', 'DAP', 'DPU', 'EXW', 'FCA', 'CPT', 'CIP', 'FOB', 'CFR', 'CIF'];
 export const CURRENCIES = ['USD', 'THB', 'CNY', 'HKD', 'KRW', 'TWD', 'VND', 'JPY', 'EUR', 'GBP'];
 export const STATUS_LABEL = { open: '進行中', shipped: '発送済', closed: '完了' };
-export const DOC_TYPES = { commercial_invoice: 'Commercial Invoice', packing_list: 'Packing List', excel: 'Excel' };
+export const DOC_TYPES = { both: 'Invoice + Packing List (PDF)', commercial_invoice: 'Commercial Invoice', packing_list: 'Packing List', excel: 'Excel' };
 
 export const DEFAULT_SETTINGS = {
   id: 'settings',
