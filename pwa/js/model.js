@@ -470,3 +470,75 @@ export async function mergeSameDescription(receiptId) {
   if (toPut.length) await db.putMany('items', toPut);
   return { merged, lines };
 }
+
+
+// ------------------------------------------------------------------ photos (downscaled JPEG blobs)
+export async function downscale(file, maxEdge = 1400, quality = 0.8) {
+  const bmp = await createImageBitmap(file, { imageOrientation: 'from-image' });
+  const scale = Math.min(1, maxEdge / Math.max(bmp.width, bmp.height));
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(bmp.width * scale)); canvas.height = Math.max(1, Math.round(bmp.height * scale));
+  canvas.getContext('2d').drawImage(bmp, 0, 0, canvas.width, canvas.height); bmp.close && bmp.close();
+  return new Promise((res) => canvas.toBlob((b) => res(b), 'image/jpeg', quality));
+}
+export async function savePhoto(receiptId, shipmentId, file, kind = 'receipt') {
+  const blob = await downscale(file, kind === 'receipt' ? 1600 : 1000, 0.8);
+  const ph = { id: db.newId(), receipt_id: receiptId, shipment_id: shipmentId, kind, blob, size: blob.size, created_at: db.now() };
+  await db.put(db.PHOTO_STORE, ph);
+  return ph;
+}
+export const listPhotos = (receiptId) => db.byIndex(db.PHOTO_STORE, 'receipt_id', receiptId);
+export const deletePhoto = (id) => db.del(db.PHOTO_STORE, id);
+
+async function blobToBase64(blob) {
+  const buf = await blob.arrayBuffer(); let bin = ''; const bytes = new Uint8Array(buf);
+  for (let i = 0; i < bytes.length; i += 0x8000) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + 0x8000));
+  return btoa(bin);
+}
+
+// ------------------------------------------------------------------ check package (sent to Claude for the final review)
+export async function buildCheckPackage(shipmentId) {
+  const sh = await db.get('shipments', shipmentId);
+  const settings = await getSettings();
+  const receipts = await listReceipts(shipmentId);
+  const items = await db.all('items');
+  const photos = await db.byIndex(db.PHOTO_STORE, 'shipment_id', shipmentId);
+  const out = { app: 'forest-invoice-check', version: 1, exported_at: db.now(), importer: settings.importer,
+    shipment: sh, packages: await listPackages(shipmentId), issues: (await db.byIndex('issues', 'shipment_id', shipmentId)), receipts: [] };
+  for (const r of receipts) {
+    const its = items.filter((i) => i.receipt_id === r.id).sort((a, b) => a.line_no - b.line_no);
+    const phs = photos.filter((p) => p.receipt_id === r.id);
+    const rp = { ...r, items: its, photos: [] };
+    for (const ph of phs) rp.photos.push({ id: ph.id, kind: ph.kind, jpeg_base64: await blobToBase64(ph.blob) });
+    out.receipts.push(rp);
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------ fix file (from Claude): apply field changes by id
+// { app: "forest-invoice-fix", shipment: {...fields}, receipts: [{id, ...fields}], items: [{id, ...fields}],
+//   new_items: [{receipt_id, ...fields}], delete_items: [id], packages: [{package_no, ...}] }
+export async function applyFixFile(fix) {
+  if (!fix || fix.app !== 'forest-invoice-fix') throw new Error('修正ファイルの形式が違います');
+  const ITEM_FIELDS = ['description_raw', 'description_en', 'qty', 'unit', 'unit_price', 'amount', 'hs_code', 'hs_note', 'package_no', 'include_in_invoice', 'confirmed', 'notes'];
+  const REC_FIELDS = ['store_name', 'store_country', 'purchase_date', 'currency', 'receipt_number', 'subtotal', 'tax', 'total', 'notes', 'status'];
+  const SHIP_FIELDS = ['title', 'incoterm', 'incoterm_confirmed', 'exporter_name', 'exporter_address', 'exporter_contact', 'carrier', 'tracking_no', 'ship_date', 'invoice_no', 'invoice_date', 'notes'];
+  const pick = (obj, fields) => Object.fromEntries(Object.entries(obj).filter(([k]) => fields.includes(k)));
+  let n = 0;
+  if (fix.shipment && fix.shipment.id) { const s = await db.get('shipments', fix.shipment.id); if (s) { await db.put('shipments', { ...s, ...pick(fix.shipment, SHIP_FIELDS), updated_at: db.now() }); n++; } }
+  for (const r of fix.receipts || []) { const cur = await db.get('receipts', r.id); if (cur) { await db.put('receipts', { ...cur, ...pick(r, REC_FIELDS), updated_at: db.now() }); n++; } }
+  for (const it of fix.items || []) { const cur = await db.get('items', it.id); if (cur) { await db.put('items', { ...cur, ...pick(it, ITEM_FIELDS) }); n++; } }
+  for (const it of fix.new_items || []) {
+    const cur = await db.get('receipts', it.receipt_id); if (!cur) continue;
+    const siblings = await db.byIndex('items', 'receipt_id', it.receipt_id);
+    await db.put('items', { id: db.newId(), receipt_id: it.receipt_id, line_no: siblings.length + 1, description_raw: '', description_en: '', qty: '', unit: '', unit_price: '', amount: '', hs_code: '', hs_note: '', package_no: '', include_in_invoice: true, confirmed: false, notes: '', created_at: db.now(), ...pick(it, ITEM_FIELDS) }); n++;
+  }
+  for (const id of fix.delete_items || []) { await db.del('items', id); n++; }
+  for (const pk of fix.packages || []) { if (fix.shipment && fix.shipment.id) { await savePackage(fix.shipment.id, pk); n++; } }
+  // resolve all open issues of touched receipts when the fix says so
+  if (fix.resolve_issues && fix.shipment && fix.shipment.id) {
+    const issues = (await db.byIndex('issues', 'shipment_id', fix.shipment.id)).filter((i) => !i.resolved);
+    await db.putMany('issues', issues.map((i) => ({ ...i, resolved: true, resolved_at: db.now() })));
+  }
+  return n;
+}

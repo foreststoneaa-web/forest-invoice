@@ -1,9 +1,10 @@
 // IndexedDB storage. Everything lives on this device; see backup.js for export/import.
 const DB_NAME = 'forest-invoice';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 export const STORES = ['settings', 'shipments', 'receipts', 'items', 'packages', 'issues', 'docversions'];
 // generated PDFs/Excel files are kept too (not part of JSON backups: they can be regenerated)
 export const FILE_STORE = 'documents';
+export const PHOTO_STORE = 'photos';
 
 let dbPromise = null;
 
@@ -26,6 +27,7 @@ export function open() {
       mk('issues', [['shipment_id', 'shipment_id'], ['receipt_id', 'receipt_id']]);
       mk('docversions');
       mk('documents', [['shipment_id', 'shipment_id']]);
+      mk('photos', [['receipt_id', 'receipt_id'], ['shipment_id', 'shipment_id']]);
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);

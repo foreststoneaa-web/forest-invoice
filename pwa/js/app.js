@@ -8,7 +8,7 @@ import { exportBackup, importBackup, importSettings, shareOrDownload, downloadBl
 import { recognizeMany, langsFor } from './ocr.js';
 import { readReceipt, readBusinessCard, suggestHsCodes, testKey, AI_MODEL } from './ai.js';
 
-export const APP_VERSION = '1.11.4';
+export const APP_VERSION = '1.12.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const h = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const val = (s) => h(s ?? '');
@@ -56,7 +56,7 @@ function wireAi(onResult) {
     try {
       const st = await M.getSettings();
       const res = await readReceipt(st.ai_api_key, files, { onProgress: (m) => { label.textContent = m; } });
-      await onResult(res);
+      await onResult(res, files);
     } catch (err) { console.error(err); toast(err.message || String(err), 'error', 7000); }
     finally { prog.classList.remove('show'); input.value = ''; }
   });
@@ -181,6 +181,11 @@ async function viewShipment(id) {
       <div><label>高さ cm</label><input type="text" name="height_cm" inputmode="decimal"></div><div><label>正味重量 kg</label><input type="text" name="net_weight_kg" inputmode="decimal"></div></div>
       <label>メモ</label><input type="text" name="notes"><div class="actions"><button type="submit" class="secondary">保存</button></div></form></details></div>
 
+  <h2>最終チェック (Claude に送る)</h2>
+  <div class="card"><p class="muted small">出張の最後に、この案件を 1 つのファイルに書き出して Claude とのチャットに添付してください。伝票の写真・明細・写真をもとに、品名の英語・数量・値引き・HS コードを整えた「修正ファイル」が返ってきます。それを下で取り込むと、書類を作れる状態になります。</p>
+    <div class="actions"><button type="button" class="block" data-action="check-export">📤 チェック用ファイルを書き出す (Claude へ)</button></div>
+    <label>修正ファイルを取り込む (forest-fix-….json)</label><input type="file" id="fix-file" accept="application/json,.json">
+    <div class="actions"><button type="button" class="secondary small" data-action="fix-import">修正を取り込む</button></div></div>
   <h2 id="documents">書類出力</h2>
   <div class="card"><form data-action="doc-generate">
     <label>書類</label><select name="doc_type"><option value="both">📄 Invoice + Packing List を 1 つの PDF に (発送会社に渡す用・おすすめ)</option><option value="commercial_invoice">Commercial Invoice だけ (PDF)</option><option value="packing_list">Packing List だけ (PDF)</option><option value="excel">Excel (打ち直し用・控え: Invoice / Packing List / 仕入明細 / メモ)</option></select>
@@ -254,9 +259,10 @@ async function viewReceiptNew(shipmentId) {
   <div class="card"><strong>✍️ 手入力で登録</strong><div class="muted small">文字認識が使えないレシートは、空の領収書を作って明細を手で入力します。</div>
     <div class="actions"><button class="secondary block" data-action="receipt-manual">空の領収書を作る</button></div></div>`);
   wireOcr(s.origin_country); wireClipboard();
-  wireAi(async (res) => {
+  wireAi(async (res, files) => {
     const r = await M.createReceipt(shipmentId, { source: 'ai', extraction_json: res.raw, extraction_model: res.model, cost_usd: res.cost_usd });
     await M.applyParsed(r.id, res.parsed);
+    for (const f of files || []) { try { await M.savePhoto(r.id, shipmentId, f, 'receipt'); } catch (e) { console.warn('photo not saved', e); } }
     const n = res.parsed.items.filter((i) => i.is_product).length;
     go(`#/receipts/${r.id}`, `AI が ${n} 行の明細を読み取りました${costText(res.cost_usd)}。原本と照合してください。`);
   });
@@ -268,7 +274,9 @@ async function viewReceipt(id) {
   const s = await db.get('shipments', r.shipment_id);
   const st = await M.getSettings();
   setHeader(`領収書 · ${s.code}`, `#/shipments/${r.shipment_id}`); setNav('home');
-  const [items, issues, packages, ships] = await Promise.all([db.byIndex('items', 'receipt_id', id), db.byIndex('issues', 'receipt_id', id), M.listPackages(r.shipment_id), db.all('shipments')]);
+  const [items, issues, packages, ships, photos] = await Promise.all([db.byIndex('items', 'receipt_id', id), db.byIndex('issues', 'receipt_id', id), M.listPackages(r.shipment_id), db.all('shipments'), M.listPhotos(id)]);
+  const photoStrip = `<div class="card"><div class="row" style="justify-content:space-between"><strong>📷 写真 (${photos.length})</strong><label class="btn secondary small"><input type="file" accept="image/*" multiple data-product-photo hidden>＋ 商品の写真を追加</label></div>
+    <div class="thumbs" style="margin-top:8px">${photos.map((p) => `<div style="position:relative"><img src="${URL.createObjectURL(p.blob)}" alt="" style="height:120px"><span class="badge ${p.kind === 'receipt' ? 'brand' : 'ok'}" style="position:absolute;left:4px;top:4px">${p.kind === 'receipt' ? '伝票' : '商品'}</span><button type="button" class="small danger" data-action="photo-delete" data-id="${p.id}" style="position:absolute;right:4px;bottom:4px;min-height:28px;padding:0 8px">×</button></div>`).join('') || '<span class="muted small">伝票の写真は AI 読み取り時に自動で保存されます。商品(原石など)の写真は任意で追加。最後のチェック用ファイルに含まれ、HS コード判定にも使われます。</span>'}</div></div>`;
   items.sort((a, b) => a.line_no - b.line_no);
   const open = issues.filter((i) => !i.resolved);
   const itemCard = (it, idx) => `<div class="item ${it.confirmed ? '' : 'unconfirmed'} ${it.include_in_invoice ? '' : 'excluded'}">
@@ -308,6 +316,7 @@ async function viewReceipt(id) {
   ${items.length ? '' : '<div class="flash">明細はまだありません。下の貼り付け欄か「明細を手入力で追加」で登録してください。</div>'}
   ${quick}
   ${r.source === 'paste' ? '<p class="muted small">この明細は貼り付けたテキストから作成したものです (画像の読み取りではありません)。必ず原本と照合してください。</p>' : ''}
+  ${photoStrip}
   ${r.source === 'ai' ? `<p class="muted small">この明細は AI (${h(r.extraction_model || AI_MODEL)}) が写真から読み取ったものです${r.cost_usd != null ? ` · 費用 約 $${Number(r.cost_usd).toFixed(3)}` : ''}。必ず原本と照合してください。</p>` : ''}
   ${st.ai_api_key ? `<details class="card" ${items.length ? '' : 'open'}><summary>🤖 AI で写真から読み直す (有料)</summary><p class="muted small">${items.length ? '現在の明細は置き換えられます。' : ''}長いレシートは複数枚を選択。</p>
     <label class="btn block"><input type="file" accept="image/*" multiple data-ai hidden>🤖 撮影 / 写真を選んで AI 読み取り</label><div class="progress" data-ai-progress><span class="spinner"></span><span>読み取り中…</span></div></details>` : ''}
@@ -381,12 +390,15 @@ async function viewReceipt(id) {
     } catch (err) { console.error(err); toast(err.message || String(err), 'error', 7000); }
     finally { prog.classList.remove('show'); }
   };
-  const hsText = $('[data-hs="text"]'); if (hsText) hsText.addEventListener('click', () => runHs([]));
+  const prodInput = $('[data-product-photo]');
+  if (prodInput) prodInput.addEventListener('change', async () => { const files = Array.from(prodInput.files || []); for (const f of files) await M.savePhoto(id, r.shipment_id, f, 'product'); if (files.length) go(`#/receipts/${id}`, `商品の写真を ${files.length} 枚保存しました`); });
+  const hsText = $('[data-hs="text"]'); if (hsText) hsText.addEventListener('click', async () => { const stored = (await M.listPhotos(id)).filter((p) => p.kind === 'product').map((p) => new File([p.blob], 'p.jpg', { type: 'image/jpeg' })); runHs(stored); });
   const hsPhoto = $('[data-hs="photo"]'); if (hsPhoto) hsPhoto.addEventListener('change', () => { const files = Array.from(hsPhoto.files || []); if (files.length) runHs(files); hsPhoto.value = ''; });
-  wireAi(async (res) => {
+  wireAi(async (res, files) => {
     if (items.length && !confirm('現在の明細を AI の読み取り結果で置き換えます。よろしいですか?')) return;
     await db.put('receipts', { ...(await db.get('receipts', id)), source: 'ai', extraction_json: res.raw, extraction_model: res.model, cost_usd: res.cost_usd });
     await M.applyParsed(id, res.parsed);
+    for (const f of files || []) { try { await M.savePhoto(id, r.shipment_id, f, 'receipt'); } catch (e) { console.warn('photo not saved', e); } }
     go(`#/receipts/${id}`, `AI が ${res.parsed.items.filter((i) => i.is_product).length} 行の明細を読み取りました${costText(res.cost_usd)}。原本と照合してください。`);
   });
   $('#add-item').addEventListener('click', () => {
@@ -610,6 +622,9 @@ async function handleClick(e) {
         if (desc === null) return;
         const res = await M.consolidateReceipt(rid, { description: desc.trim() });
         go(`#/receipts/${rid}`, `${res.count} 行を 1 行にまとめました${res.lbs ? ` (重量合計 約 ${Math.round(res.lbs * 100) / 100} lb)` : ''}。数量・金額を確認して「これで OK」。`); break; }
+      case 'photo-delete': { if (confirm('この写真を削除しますか?')) { await M.deletePhoto(el.dataset.id); route(); } break; }
+      case 'check-export': { busy(true, 'チェック用ファイルを作成中…'); try { const pkg = await M.buildCheckPackage(sid); const sh = await db.get('shipments', sid); const name = `forest-check-${sh.code.replace(/[^A-Za-z0-9_-]/g, '_')}-${pkg.exported_at.slice(0, 10)}.json`; busy(false); await shareOrDownload(new TextEncoder().encode(JSON.stringify(pkg)), name, 'application/json'); toast('Claude とのチャットにこのファイルを添付して「チェックして」と送ってください。', 'info', 8000); } finally { busy(false); } break; }
+      case 'fix-import': { const f = $('#fix-file').files[0]; if (!f) { toast('修正ファイルを選んでください', 'error'); return; } const n = await M.applyFixFile(JSON.parse(await f.text())); go(`#/shipments/${sid}`, `修正を取り込みました (${n} 件)。チェックリストを確認して書類を作成してください。`); break; }
       case 'prorate': { const res = await M.prorateToTotal(rid); go(`#/receipts/${rid}`, res.changed ? `${res.changed} 行を支払額 ${fmt(res.total)} に合わせて按分しました (定価合計 ${fmt(res.lineSum)})。` : 'すでに支払額と一致しています。'); break; }
       case 'merge-same': { const res = await M.mergeSameDescription(rid); go(`#/receipts/${rid}`, res.lines ? `同じ品名 ${res.merged} 行を ${res.lines} 行に合算しました。数量・金額を確認して「これで OK」。` : '合算できる同名の行はありません。'); break; }
       case 'unconsolidate': { const n = await M.unconsolidateReceipt(rid); go(`#/receipts/${rid}`, `まとめを解除しました (${n} 行)`); break; }
