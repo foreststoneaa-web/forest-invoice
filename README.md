@@ -9,7 +9,7 @@
 |---|---|---|
 | 必要なもの | iPhone だけ (無料) | PC かサーバーを動かし続ける |
 | データの置き場所 | iPhone の中 (バックアップ書き出しあり) | サーバーの `data/` フォルダ |
-| レシート入力 | iPhone の文字認識 → 貼り付け、手入力 | 同左 + 任意で Claude API 自動読み取り (有料) |
+| レシート入力 | 写真から端末内 OCR、iPhone の文字認識 → 貼り付け、手入力 | 同左 + 任意で Claude API 自動読み取り (有料) |
 | 書類作成 | iPhone 内で PDF / Excel を作成し共有・印刷 | サーバーで作成 |
 | 導入手順 | [docs/iphone-standalone.md](docs/iphone-standalone.md) | 下記 |
 

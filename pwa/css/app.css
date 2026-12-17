@@ -70,7 +70,7 @@ td.num, th.num { text-align: right; white-space: nowrap; }
 .dropzone input { display: none; }
 .preview { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
 .preview img { width: 90px; height: 90px; object-fit: cover; border-radius: 8px; border: 1px solid var(--line); }
-.progress { display: none; margin-top: 12px; text-align: center; color: var(--brand); font-weight: 600; }
+.progress { display: none; min-height: 32px; margin-top: 12px; text-align: center; color: var(--brand); font-weight: 600; }
 .progress.show { display: block; }
 .spinner { display: inline-block; width: 22px; height: 22px; border: 3px solid var(--line); border-top-color: var(--brand); border-radius: 50%; animation: spin .8s linear infinite; vertical-align: middle; margin-right: 8px; }
 @keyframes spin { to { transform: rotate(360deg); } }

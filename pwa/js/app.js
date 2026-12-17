@@ -5,8 +5,9 @@ import { fmt, fmtQty } from './money.js';
 import { renderCommercialInvoice, renderPackingList } from './pdf.js';
 import { buildWorkbook } from './excel.js';
 import { exportBackup, importBackup, importSettings, shareOrDownload, downloadBlob } from './backup.js';
+import { recognizeMany, langsFor } from './ocr.js';
 
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.1.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const h = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const val = (s) => h(s ?? '');
@@ -33,6 +34,32 @@ function render(html) {
 function go(hash, msg = null, kind = 'info') { if (msg) flash = { msg, kind }; if (location.hash === hash) route(); else location.hash = hash; }
 const statusBadge = (r) => r.status === 'confirmed' ? '<span class="badge ok">確認済</span>' : r.item_count === 0 ? '<span class="badge">明細なし</span>' : '<span class="badge warn">要確認</span>';
 const countryOptions = (sel, blank = null) => (blank !== null ? `<option value="">${h(blank)}</option>` : '') + Object.entries(M.COUNTRIES).map(([c, v]) => `<option value="${c}" ${c === sel ? 'selected' : ''}>${h(v.name)}</option>`).join('');
+
+const ocrBlock = (country, open = true) => `<details class="card" ${open ? 'open' : ''}><summary>📷 写真から読む (端末内で文字認識・無料)</summary>
+  <p class="muted small">レシートを撮影するか写真を選ぶと、この iPhone の中で文字を読み取り、下の貼り付け欄に入れます (${langsFor(country).replace('eng', '英語').replace('tha', 'タイ語').replace('chi_sim', '中国語').replace('jpn', '日本語').replace('+', ' + ')})。長いレシートは数枚に分けて選択。初回は読み取り用データ (数 MB) を取得します。</p>
+  <label class="btn secondary block"><input type="file" accept="image/*" multiple data-ocr hidden>📷 撮影 / 写真を選ぶ</label>
+  <div class="progress" data-ocr-progress><span class="spinner"></span><span>読み取り中…</span></div>
+  <p class="muted small">読み取れた文字は貼り付け欄で直せます。読み終わったら「明細に変換」を押してください。</p></details>`;
+
+function wireOcr(country) {
+  const input = $('[data-ocr]'); if (!input) return;
+  input.addEventListener('change', async () => {
+    const files = Array.from(input.files || []); if (!files.length) return;
+    const prog = $('[data-ocr-progress]'); const label = prog.querySelector('span:last-child'); prog.classList.add('show');
+    const ta = $('textarea[name=text]');
+    try {
+      const text = await recognizeMany(files, { langs: langsFor(country), onProgress: (m) => {
+        const pct = m.progress != null ? ` ${Math.round(m.progress * 100)}%` : '';
+        const page = m.count > 1 ? ` (${m.index + 1}/${m.count} 枚目)` : '';
+        label.textContent = (m.status === 'recognizing text' ? '文字を読み取り中' : m.status && m.status.startsWith('loading') ? '読み取りデータを準備中' : '準備中') + pct + page;
+      } });
+      ta.value = (ta.value.trim() ? ta.value.trimEnd() + '\n' : '') + text.trim();
+      ta.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      toast(text.trim() ? '読み取りました。内容を確認して「明細に変換」を押してください。' : '文字を読み取れませんでした。明るい場所で真上から撮り直してください。', text.trim() ? 'info' : 'error', 5000);
+    } catch (err) { console.error(err); toast('読み取りに失敗しました: ' + (err.message || err), 'error', 6000); }
+    finally { prog.classList.remove('show'); input.value = ''; }
+  });
+}
 
 // ----------------------------------------------------------------------------- views
 async function viewHome() {
@@ -147,8 +174,8 @@ async function viewShipmentEdit(id) {
 async function viewReceiptNew(shipmentId) {
   const s = await db.get('shipments', shipmentId);
   setHeader(`領収書を追加 · ${s.code}`, `#/shipments/${shipmentId}`); setNav('home');
-  render(`<div class="card">
-    <strong>📋 レシートの文字を貼り付ける (無料・iPhone のテキスト認識)</strong>
+  render(`${ocrBlock(s.origin_country)}<div class="card">
+    <strong>📋 レシートの文字を貼り付ける (iPhone のテキスト認識でコピーした場合)</strong>
     <ol class="small muted" style="padding-left:20px;margin:8px 0">
       <li><strong>カメラ</strong> アプリでレシートに向ける → 右下に出る <strong>テキスト認識ボタン</strong> をタップ (写真アプリで撮影済みの写真を開いても同じ)</li>
       <li><strong>すべて選択</strong> → <strong>コピー</strong></li>
@@ -158,6 +185,7 @@ async function viewReceiptNew(shipmentId) {
     <p class="muted small">金額のある行を明細に、TOTAL / TAX / 日付 / 店名をそれぞれの欄に振り分けます。読めなかった値は空欄のまま「未確認事項」になります。推測で埋めることはありません。同じ内容を 2 回貼ると拒否されます。</p></div>
   <div class="card"><strong>✍️ 手入力で登録</strong><div class="muted small">文字認識が使えないレシートは、空の領収書を作って明細を手で入力します。</div>
     <div class="actions"><button class="secondary block" data-action="receipt-manual">空の領収書を作る</button></div></div>`);
+  wireOcr(s.origin_country);
 }
 
 async function viewReceipt(id) {
@@ -184,6 +212,7 @@ async function viewReceipt(id) {
   render(`
   ${items.length ? '' : '<div class="flash">明細はまだありません。下の貼り付け欄か「明細を手入力で追加」で登録してください。</div>'}
   ${r.source === 'paste' ? '<p class="muted small">この明細は貼り付けたテキストから作成したものです (画像の読み取りではありません)。必ず原本と照合してください。</p>' : ''}
+  ${ocrBlock(s.origin_country, !items.length)}
   <details class="card" ${items.length ? '' : 'open'}><summary>📋 レシートの文字を貼り付けて明細を作る</summary>
     <p class="muted small">カメラ/写真のテキスト認識 → すべて選択 → コピー → 下に貼り付け。${items.length ? '現在の明細は置き換えられます。' : ''}</p>
     <form data-action="receipt-reparse" ${items.length ? 'data-confirm="現在の明細を貼り付けた内容で置き換えます。よろしいですか?"' : ''}><textarea name="text" class="paste" placeholder="ここに貼り付け"></textarea><div class="actions"><button class="secondary">明細に変換</button></div></form></details>
@@ -211,6 +240,7 @@ async function viewReceipt(id) {
     <form data-action="receipt-move"><label>別の案件へ移動</label><select name="shipment_id">${ships.map((x) => `<option value="${x.id}" ${x.id === r.shipment_id ? 'selected' : ''}>${h(x.code)}</option>`).join('')}</select><div class="actions"><button class="small secondary">移動</button></div></form>
     <button class="small danger" data-action="receipt-delete" data-confirm="この領収書と明細を削除します。よろしいですか?">領収書を削除</button>
     ${r.raw_text ? `<details style="margin-top:10px"><summary class="small">貼り付けた元テキスト</summary><pre class="small muted" style="white-space:pre-wrap">${h(r.raw_text)}</pre></details>` : ''}</details>`);
+  wireOcr(s.origin_country);
   $('#add-item').addEventListener('click', () => {
     const list = $('#items'); const idx = list.querySelectorAll('.item').length;
     const div = document.createElement('div'); div.innerHTML = itemCard({ id: '', description_raw: '', description_en: '', qty: '', unit: '', unit_price: '', amount: '', hs_code: '', package_no: '', include_in_invoice: true, confirmed: false, notes: '' }, idx);

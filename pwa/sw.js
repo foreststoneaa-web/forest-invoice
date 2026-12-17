@@ -1,8 +1,8 @@
 // Offline-first service worker. Bump VERSION whenever app files change.
-const VERSION = 'v1';
+const VERSION = 'v2';
 const CACHE = 'forest-pwa-' + VERSION;
 const PRECACHE = ['./', './index.html', './manifest.webmanifest', './css/app.css',
-  './js/app.js', './js/db.js', './js/model.js', './js/money.js', './js/textparse.js', './js/pdf.js', './js/excel.js', './js/backup.js',
+  './js/app.js', './js/ocr.js', './js/db.js', './js/model.js', './js/money.js', './js/textparse.js', './js/pdf.js', './js/excel.js', './js/backup.js',
   './vendor/pdf-lib.min.js', './vendor/fontkit.umd.min.js', './vendor/xlsx.full.min.js',
   './fonts/DejaVuSans.ttf', './fonts/DejaVuSans-Bold.ttf', './fonts/NotoSansThai-Regular.ttf',
   './icons/icon-180.png', './icons/icon-192.png', './icons/icon-512.png'];
