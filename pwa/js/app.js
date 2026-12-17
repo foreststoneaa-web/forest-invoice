@@ -8,7 +8,7 @@ import { exportBackup, importBackup, importSettings, shareOrDownload, downloadBl
 import { recognizeMany, langsFor } from './ocr.js';
 import { readReceipt, testKey, AI_MODEL } from './ai.js';
 
-export const APP_VERSION = '1.4.0';
+export const APP_VERSION = '1.4.1';
 const $ = (sel, root = document) => root.querySelector(sel);
 const h = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const val = (s) => h(s ?? '');
@@ -204,7 +204,7 @@ async function viewShipmentEdit(id) {
     <label>発送方法</label><input type="text" name="shipping_method" value="${val(s.shipping_method || 'Door-to-Door')}">
     <label class="req">Incoterms</label><select name="incoterm" data-req><option value="">— 未確認 —</option>${M.INCOTERMS.map((t) => `<option value="${t}" ${t === s.incoterm ? 'selected' : ''}>${t}</option>`).join('')}</select>
     <label class="check req"><input type="checkbox" name="incoterm_confirmed" data-req ${s.incoterm_confirmed ? 'checked' : ''}> 運送会社・発送者と貿易条件を確認した</label>
-    <p class="muted small">会社ルール: 関税・輸入消費税は日本側 (輸入者) 負担。この場合は通常 <strong>DAP</strong> (送料は発送側、関税・税は受取側 = FOREST.inc) です。発送会社が「関税込みで請求する」契約なら DDP。迷ったら運送会社に「DAP でよいか」を確認してチェックを入れてください。</p></div>
+    <p class="muted small">新しい案件には DAP が最初から入っています。会社ルール: 関税・輸入消費税は日本側 (輸入者) 負担。この場合は通常 <strong>DAP</strong> (送料は発送側、関税・税は受取側 = FOREST.inc) です。発送会社が「関税込みで請求する」契約なら DDP。迷ったら運送会社に「DAP でよいか」を確認してチェックを入れてください。</p></div>
   <div class="card"><h2 style="margin-top:0">発送者 (Shipper / Exporter)</h2>
     <p class="muted small">荷物を発送会社に渡す側です。ご自身で持ち込む場合は担当者名 + FOREST.inc と、現地で荷物を引き渡す住所 (フォワーダーや滞在先)。フォワーダーが輸出者になる場合はその会社名・住所。</p>
     <label class="req">名称</label><input type="text" name="exporter_name" data-req value="${val(s.exporter_name)}" placeholder="例: SHINICHI IKUTA (FOREST.inc)"><label class="req">住所 (改行可)</label><textarea name="exporter_address" data-req>${val(s.exporter_address)}</textarea>
@@ -386,6 +386,9 @@ async function viewSettings() {
     <div class="grid2"><div><label>会社電話</label><input type="text" name="phone" value="${val(imp.phone)}"></div><div><label>携帯電話</label><input type="text" name="mobile" value="${val(imp.mobile)}"></div></div>
     <label>メール</label><input type="text" name="email" value="${val(imp.email)}"><label class="req">担当者 (英語表記)</label><input type="text" name="contact_person" data-req value="${val(imp.contact_person)}">
     <label>既定の発送方法</label><input type="text" name="shipping_method" value="${val(st.shipping_method)}"><label>関税・税の文言 (書類に印字)</label><input type="text" name="duties_text" value="${val(st.duties_text)}">
+    <label>新しい案件に最初から入れる Incoterms</label><select name="default_incoterm">${M.INCOTERMS.map((t) => `<option value="${t}" ${t === (st.default_incoterm || 'DAP') ? 'selected' : ''}>${t}</option>`).join('')}</select>
+    <label>新しい案件に最初から入れる発送者 (Shipper) 名</label><input type="text" name="default_exporter_name" value="${val(st.default_exporter_name)}">
+    <label>同・発送者の住所 (毎回同じ場合のみ)</label><textarea name="default_exporter_address">${val(st.default_exporter_address)}</textarea>
     <div class="actions"><button type="submit" class="block">保存</button></div></div></form>
   <div class="card"><h2 style="margin-top:0">🤖 AI 読み取り (有料・使った分だけ)</h2>
     <p class="muted small">Claude API キーを入れると、手書きやかすれたレシートも写真から読み取れます。費用は 1 枚あたり数円〜十数円 (写真の大きさと明細の量による) で、月額はありません。キーはこの iPhone の中にだけ保存されます。</p>
@@ -484,7 +487,8 @@ async function handleSubmit(e) {
         const rs = (await db.all('receipts')).filter((r) => (r.store_name || '') === old); await db.putMany('receipts', rs.map((r) => ({ ...r, store_name: name, store_country: country }))); go('#/stores', `${rs.length} 件の領収書の店舗を更新しました`); break; }
       case 'ai-save': { const st = await M.getSettings(); st.ai_api_key = (fd.get('ai_api_key') || '').trim(); await M.saveSettings(st); go('#/settings', st.ai_api_key ? 'API キーを保存しました。「接続テスト」で確認してください。' : 'API キーを削除しました'); break; }
       case 'settings-save': { const st = await M.getSettings(); st.importer = { ...st.importer, name: fd.get('name').trim(), name_ja: fd.get('name_ja').trim(), address_lines: fd.get('address_lines').split(/\r?\n/).map((x) => x.trim()).filter(Boolean), phone: fd.get('phone').trim(), mobile: fd.get('mobile').trim(), email: fd.get('email').trim(), contact_person: fd.get('contact_person').trim() };
-        st.shipping_method = fd.get('shipping_method').trim(); st.duties_text = fd.get('duties_text').trim(); await M.saveSettings(st); go('#/settings', '設定を保存しました'); break; }
+        st.shipping_method = fd.get('shipping_method').trim(); st.duties_text = fd.get('duties_text').trim();
+        st.default_incoterm = fd.get('default_incoterm') || 'DAP'; st.default_exporter_name = (fd.get('default_exporter_name') || '').trim(); st.default_exporter_address = (fd.get('default_exporter_address') || '').trim(); await M.saveSettings(st); go('#/settings', '設定を保存しました'); break; }
       default: break;
     }
   } catch (err) { console.error(err); toast(err.message || String(err), 'error', 6000); }

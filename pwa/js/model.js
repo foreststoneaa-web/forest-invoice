@@ -20,6 +20,9 @@ export const DEFAULT_SETTINGS = {
   duties_text: 'Import duties and consumption tax paid by the importer (Japan side)',
   destination_country: 'JP',
   ai_api_key: '',
+  default_incoterm: 'DAP',
+  default_exporter_name: 'SHINICHI IKUTA (FOREST.inc)',
+  default_exporter_address: '',
 };
 
 export const countryName = (c) => (COUNTRIES[c] ? COUNTRIES[c].name : c || '');
@@ -60,8 +63,8 @@ export async function createShipment({ code, origin_country, title, notes }) {
   const existing = (await db.all('shipments')).find((s) => s.code === code);
   if (existing) throw new Error(`案件コード ${code} は既に使われています`);
   const s = { id: db.newId(), code, title: title || '', origin_country, destination_country: settings.destination_country || 'JP', status: 'open',
-    shipping_method: settings.shipping_method || 'Door-to-Door', incoterm: '', incoterm_confirmed: false, carrier: '', tracking_no: '', ship_date: '',
-    invoice_no: '', invoice_date: '', exporter_name: '', exporter_address: '', exporter_contact: '', notes: notes || '', created_at: db.now(), updated_at: db.now() };
+    shipping_method: settings.shipping_method || 'Door-to-Door', incoterm: settings.default_incoterm || 'DAP', incoterm_confirmed: false, carrier: '', tracking_no: '', ship_date: '',
+    invoice_no: '', invoice_date: '', exporter_name: settings.default_exporter_name || '', exporter_address: settings.default_exporter_address || '', exporter_contact: '', notes: notes || '', created_at: db.now(), updated_at: db.now() };
   await db.put('shipments', s);
   return s;
 }
