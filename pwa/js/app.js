@@ -8,7 +8,7 @@ import { exportBackup, importBackup, importSettings, shareOrDownload, downloadBl
 import { recognizeMany, langsFor } from './ocr.js';
 import { readReceipt, readBusinessCard, suggestHsCodes, testKey, AI_MODEL } from './ai.js';
 
-export const APP_VERSION = '1.10.0';
+export const APP_VERSION = '1.10.1';
 const $ = (sel, root = document) => root.querySelector(sel);
 const h = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const val = (s) => h(s ?? '');
@@ -293,7 +293,8 @@ async function viewReceipt(id) {
         <td class="num"><input type="text" inputmode="decimal" class="mini ${it.qty ? '' : 'is-empty'}" value="${val(it.qty)}" data-mirror="items[${items.indexOf(it)}][qty]" placeholder="数"></td>
         <td class="num"><input type="text" inputmode="decimal" class="mini ${it.amount ? '' : 'is-empty'}" value="${val(it.amount)}" data-mirror="items[${items.indexOf(it)}][amount]" placeholder="金額"></td>
         <td><input type="text" class="mini hs" value="${val(it.hs_code)}" data-mirror="items[${items.indexOf(it)}][hs_code]" placeholder="任意"></td></tr>`).join('')}
-      <tr><td><strong>合計</strong> <span class="muted small">${r.total ? `伝票: ${fmt(r.total, r.currency)}` : '伝票に合計なし'}</span></td><td></td><td class="num"><strong id="quick-sum">—</strong> <span id="quick-ok"></span></td></tr></table>
+      <tr><td><strong>合計</strong> <span class="muted small">${r.total ? `支払額: ${fmt(r.total, r.currency)}` : '伝票に合計なし'}${r.subtotal && r.subtotal !== r.total ? ` / 小計 ${fmt(r.subtotal, r.currency)}` : ''}</span></td><td></td><td class="num"><strong id="quick-sum">—</strong> <span id="quick-ok"></span></td></tr></table>
+    <div id="quick-discount" hidden class="small" style="margin:6px 0"><span class="muted">値引き後の支払額に合わせる:</span> <button type="button" class="secondary small" data-action="prorate">各行に按分する</button> <span class="muted">または下の「1 行にまとめる」(金額は支払額)</span></div>
     <div class="row small" style="margin-top:6px;flex-wrap:wrap"><span>通貨: <strong>${h(r.currency) || '未設定'}</strong>${r.currency_auto ? ' <span class="muted">(案件の国から自動)</span>' : ''}</span>
       <span>· 日付: <strong>${h(r.purchase_date) || (r.purchase_date_raw ? `読めず (${h(r.purchase_date_raw)})` : '不明')}</strong></span><span>· 店: <strong>${h(r.store_name) || '不明'}</strong></span></div>
     ${st.ai_api_key ? `<div class="actions"><button type="button" class="secondary small" data-hs="text">🔎 HS コードを AI に提案させる</button><label class="btn secondary small"><input type="file" accept="image/*" multiple data-hs="photo" hidden>📷 商品を撮って HS コード</label></div>
@@ -345,9 +346,18 @@ async function viewReceipt(id) {
     const vals = Array.from(document.querySelectorAll('#quick input[data-mirror$="[amount]"]')).map((e) => e.value);
     const total = vals.reduce((a, v) => { const n = parseFloat(String(v).replace(/[^0-9.\-]/g, '')); return a + (isNaN(n) ? 0 : n); }, 0);
     sumEl.textContent = fmt(total, r.currency);
-    const printed = parseFloat(String(r.subtotal || r.total || '').replace(/[^0-9.\-]/g, ''));
+    const finalTotal = parseFloat(String(r.total || '').replace(/[^0-9.\-]/g, ''));
+    const subtotal = parseFloat(String(r.subtotal || '').replace(/[^0-9.\-]/g, ''));
     const ok = $('#quick-ok'); if (!ok) return;
-    if (isNaN(printed)) ok.textContent = ''; else if (Math.abs(printed - total) < 0.011) { ok.textContent = '✓ 伝票と一致'; ok.className = 'ok-text'; } else { ok.textContent = `✗ 伝票 ${fmt(printed, r.currency)} と差 ${fmt(total - printed, r.currency)}`; ok.className = 'badge danger'; }
+    const disc = $('#quick-discount');
+    if (isNaN(finalTotal)) { ok.textContent = ''; if (disc) disc.hidden = true; return; }
+    if (Math.abs(finalTotal - total) < 0.011) { ok.textContent = '✓ 支払額と一致'; ok.className = 'ok-text'; if (disc) disc.hidden = true; }
+    else {
+      const matchesSub = !isNaN(subtotal) && Math.abs(subtotal - total) < 0.011;
+      ok.textContent = matchesSub ? `小計 ${fmt(subtotal, r.currency)} とは一致。最終支払額 ${fmt(finalTotal, r.currency)} との差 ${fmt(total - finalTotal, r.currency)} (値引き)` : `✗ 支払額 ${fmt(finalTotal, r.currency)} と差 ${fmt(total - finalTotal, r.currency)}`;
+      ok.className = 'badge danger';
+      if (disc) disc.hidden = false;
+    }
   };
   document.querySelectorAll('#quick input[data-mirror]').forEach((el) => {
     el.addEventListener('input', () => { const target = document.querySelector(`[name="${el.dataset.mirror}"]`); if (target) { target.value = el.value; target.dispatchEvent(new Event('input')); } el.classList.toggle('is-empty', !el.value.trim()); recalc(); });
@@ -363,7 +373,7 @@ async function viewReceipt(id) {
         const x = byId[it.id]; if (!x || !x.hs6) continue;
         const conf = { high: '高', medium: '中', low: '低' }[x.confidence] || x.confidence;
         const note = `HS 候補 ${x.hs6} (${x.heading}) 確度:${conf} — ${x.reason_ja}${x.question_ja ? ' ／ 確認: ' + x.question_ja : ''}`;
-        updates.push({ ...it, hs_code: x.hs6, hs_note: note });
+        updates.push({ ...it, hs_code: x.hs6, hs_note: note, description_en: it.description_en || x.description_en || '' });
       }
       if (updates.length) await db.putMany('items', updates);
       flash = { msg: `HS コードの候補を ${updates.length} 行に入れました${res.cost_usd != null ? ` (約 $${res.cost_usd.toFixed(3)})` : ''}。理由を確認して「これで OK」。`, kind: 'info' };
@@ -600,6 +610,7 @@ async function handleClick(e) {
         if (desc === null) return;
         const res = await M.consolidateReceipt(rid, { description: desc.trim() });
         go(`#/receipts/${rid}`, `${res.count} 行を 1 行にまとめました${res.lbs ? ` (重量合計 約 ${Math.round(res.lbs * 100) / 100} lb)` : ''}。数量・金額を確認して「これで OK」。`); break; }
+      case 'prorate': { const res = await M.prorateToTotal(rid); go(`#/receipts/${rid}`, res.changed ? `${res.changed} 行を支払額 ${fmt(res.total)} に合わせて按分しました (定価合計 ${fmt(res.lineSum)})。` : 'すでに支払額と一致しています。'); break; }
       case 'unconsolidate': { const n = await M.unconsolidateReceipt(rid); go(`#/receipts/${rid}`, `まとめを解除しました (${n} 行)`); break; }
       case 'receipt-delete': { const r = await db.get('receipts', rid); await M.deleteReceipt(rid); go(`#/shipments/${r.shipment_id}`, '領収書を削除しました'); break; }
       case 'doc-open': { const d = await db.get(db.FILE_STORE, el.dataset.id); await shareOrDownload(d.bytes, d.filename, d.mime); break; }

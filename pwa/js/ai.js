@@ -16,7 +16,9 @@ Rules:
 - Weights: write quantity as a decimal number and put the unit in the "unit" field. Convert fractions and pounds/ounces: "33 1/4 lbs" -> quantity "33.25", unit "lb"; "6 lbs 5 oz" -> "6.31", unit "lb"; "20 3/4" -> "20.75". Never run the digits of a fraction together (33 1/4 is not 3314).
 - A line that has a description but no amount, followed by a line that completes it (e.g. "Clear Qtz 15 lb" then "orange stickers 6 pcs 15 lbs 15/lb 225"), is ONE item: merge them into a single line with the combined description.
 - Discounts ("less 94", "less 20%", "Discount") that are not already inside a product line: list them as separate lines with is_product=false and a NEGATIVE amount (e.g. "-94"), so that product lines plus discount lines equal the amount paid.
-- "total" is the final amount actually due/paid after all discounts (the last "Total Due" figure), not an intermediate subtotal. Put intermediate subtotals in unclear_points if they help.
+- "total" is the final amount actually due/paid after all discounts (the last "Total Due" / circled figure), not an intermediate subtotal; put the subtotal in "subtotal". If a percentage discount (e.g. "50%") or a lump-sum deduction is written, say so in unclear_points with the figures.
+- If a line shows two prices (a list price and an overwritten or hand-noted discounted price), use the price that matches the amount column and mention the other in the line's notes.
+- Seller product codes (e.g. "ASCB 240", "RYT01") are copied into description exactly; description_en stays "" unless the goods are identifiable from the text.
 - Do not derive country or currency from assumptions. Report them only when the receipt itself shows them (a "$" sign alone is not enough for USD).
 - Dates: give purchase_date as YYYY-MM-DD only when the written date is unambiguous; otherwise "" and put the written text in purchase_date_raw.
 - List every uncertainty (unclear handwriting, crossed-out numbers, cut-off lines, several possible readings) in unclear_points in short English sentences.
@@ -173,13 +175,13 @@ export const HS_SCHEMA = {
   type: 'object', additionalProperties: false,
   properties: { items: { type: 'array', items: {
     type: 'object', additionalProperties: false,
-    properties: { id: { type: 'string' }, hs6: { type: 'string' }, heading: { type: 'string' }, confidence: { type: 'string' }, reason_ja: { type: 'string' }, question_ja: { type: 'string' } },
-    required: ['id', 'hs6', 'heading', 'confidence', 'reason_ja', 'question_ja'],
+    properties: { id: { type: 'string' }, hs6: { type: 'string' }, heading: { type: 'string' }, confidence: { type: 'string' }, reason_ja: { type: 'string' }, question_ja: { type: 'string' }, description_en: { type: 'string' } },
+    required: ['id', 'hs6', 'heading', 'confidence', 'reason_ja', 'question_ja', 'description_en'],
   } } },
   required: ['items'],
 };
 const HS_PROMPT = `You classify goods for a Japanese importer's commercial invoice using the Harmonized System (HS 2022).
-For each item give the most likely 6-digit HS code (format "1234.56"), the heading text in English, confidence ("high", "medium" or "low"), a one-sentence reason in Japanese, and - when the classification depends on a fact you cannot see (material, whether worked/unworked, intended use) - the question to ask the operator in Japanese (otherwise ""). Use the product photos when given: they show the actual goods. Never invent facts about the goods; if two headings are plausible, pick the more likely one and say so in reason_ja with the alternative code. Return every item id you were given.`;
+For each item give the most likely 6-digit HS code (format "1234.56"), the heading text in English, confidence ("high", "medium" or "low"), a one-sentence reason in Japanese, and - when the classification depends on a fact you cannot see (material, whether worked/unworked, intended use) - the question to ask the operator in Japanese (otherwise ""). Also give description_en: a short English goods description for a customs invoice (material + form, e.g. "Polished agate slices", "Natural quartz clusters, rough"), based on the photos and the printed text; when the printed text is only a seller's product code and no photo shows the goods, description_en is "". Use the product photos when given: they show the actual goods. Never invent facts about the goods; if two headings are plausible, pick the more likely one and say so in reason_ja with the alternative code. Return every item id you were given.`;
 
 export async function suggestHsCodes(apiKey, items, { photos = [], onProgress } = {}) {
   if (!apiKey) throw new AiError('API キーが設定されていません (設定画面)。');

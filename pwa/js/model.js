@@ -413,3 +413,29 @@ export async function unconsolidateReceipt(receiptId) {
   await db.delMany('items', cons.map((c) => c.id));
   return cons.length;
 }
+
+
+// Scale the included product lines so that they add up to the receipt's final total (the amount
+// actually paid). Used when a wholesaler gives a percentage / lump-sum discount after the lines.
+export async function prorateToTotal(receiptId) {
+  const r = await db.get('receipts', receiptId);
+  const total = parseDecimal(r.total);
+  if (total === null) throw new Error('伝票の最終合計が入っていません (合計欄に入力してください)');
+  const items = (await db.byIndex('items', 'receipt_id', receiptId)).sort((a, b) => a.line_no - b.line_no);
+  const inc = items.filter((i) => i.include_in_invoice && parseDecimal(i.amount) !== null);
+  const lineSum = sum(inc.map((i) => i.amount));
+  if (!inc.length || lineSum === 0) throw new Error('金額の入った明細がありません');
+  if (Math.abs(lineSum - total) < 0.011) return { changed: 0, lineSum, total };
+  const factor = total / lineSum;
+  let acc = 0;
+  const updated = inc.map((i, idx) => {
+    const orig = parseDecimal(i.amount);
+    let amt = idx === inc.length - 1 ? Math.round((total - acc) * 100) / 100 : Math.round(orig * factor * 100) / 100;
+    acc = Math.round((acc + amt) * 100) / 100;
+    const q = parseDecimal(i.qty);
+    const unit = q ? String(Math.round((amt / q) * 100) / 100) : i.unit_price;
+    return { ...i, amount: String(amt), unit_price: unit, list_amount: i.list_amount || i.amount, notes: (i.notes ? i.notes + ' / ' : '') + `定価 ${i.amount} を支払額ベースに按分 (×${Math.round(factor * 10000) / 10000})` };
+  });
+  await db.putMany('items', updated);
+  return { changed: updated.length, lineSum, total, factor };
+}
