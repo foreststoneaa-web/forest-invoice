@@ -22,7 +22,7 @@ REC# 2-6358-0417-0032
     products = [i for i in r.items if i.is_product]
     assert [(i.description, i.quantity, i.unit_price, i.amount) for i in products] == [
         ("WOMENS KNIT SWEATER 253-02-0123", "2", "19.99", "39.98"),
-        ("TRAVEL MUG 20OZ", None, None, "7.99"),
+        ("TRAVEL MUG 20OZ", "", "", "7.99"),
     ]
     fee = next(i for i in r.items if i.description == "BAG FEE")
     assert fee.is_product is False
@@ -31,10 +31,10 @@ REC# 2-6358-0417-0032
 
 def test_thai_integer_amounts_and_buddhist_date():
     r = parse_receipt_text("ร้านผ้าไหมไทย\n15/11/68\nผ้าไหม x2  1,600\nกระเป๋าผ้า 4 x 200   800\nรวม 2400 บาท\nเงินสด 2500\n")
-    assert r.currency == "THB" and r.total == "2400" and r.purchase_date is None and r.purchase_date_raw == "15/11/68"
+    assert r.currency == "THB" and r.total == "2400" and not r.purchase_date and r.purchase_date_raw == "15/11/68"
     products = [i for i in r.items if i.is_product]
-    assert [(i.description, i.quantity, i.unit_price, i.amount) for i in products] == [("ผ้าไหม", "2", None, "1,600"), ("กระเป๋าผ้า", "4", "200", "800")]
-    assert products[0].description_en is None  # non-Latin text is not auto-translated
+    assert [(i.description, i.quantity, i.unit_price, i.amount) for i in products] == [("ผ้าไหม", "2", "", "1,600"), ("กระเป๋าผ้า", "4", "200", "800")]
+    assert not products[0].description_en  # non-Latin text is not auto-translated
 
 
 def test_chinese_receipt_iso_date_and_number():

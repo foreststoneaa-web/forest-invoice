@@ -9,36 +9,50 @@ const PRICE_IN = 4 / 1e6, PRICE_OUT = 20 / 1e6; // USD per token (Claude Opus 5.
 export const SYSTEM_PROMPT = `You transcribe purchase receipts, store invoices, handwritten sales slips and order confirmations for an import bookkeeping system.
 
 Rules:
-- Transcribe only what is printed or written in the image. Never infer, estimate, round, or fill in a value that is not visible. Use null for anything not shown.
-- Keep product descriptions in the original language exactly as written (abbreviations included). Provide description_en as a faithful English rendering when you can; otherwise null.
+- Transcribe only what is printed or written in the image. Never infer, estimate, round, or fill in a value that is not visible. Use an empty string "" for anything not shown.
+- Keep product descriptions in the original language exactly as written (abbreviations included). Provide description_en as a faithful English rendering when you can; otherwise "".
 - A line is a product only if it represents merchandise. Tax, fees, discounts, deposits, tips, subtotals and totals are not products (is_product=false) but should still be listed so the operator can see them.
-- If quantity is not shown on a line, quantity is null even if it is probably 1. Quantity words like "6 PC" or "1 BOX" count as quantity with unit.
+- If quantity is not shown on a line, quantity is "" even if it is probably 1. Quantity words like "6 PC" or "1 BOX" count as quantity with unit.
 - Do not derive country or currency from assumptions. Report them only when the receipt itself shows them (a "$" sign alone is not enough for USD).
-- Dates: give purchase_date as YYYY-MM-DD only when the written date is unambiguous; otherwise null and put the written text in purchase_date_raw.
+- Dates: give purchase_date as YYYY-MM-DD only when the written date is unambiguous; otherwise "" and put the written text in purchase_date_raw.
 - List every uncertainty (unclear handwriting, crossed-out numbers, cut-off lines, several possible readings) in unclear_points in short English sentences.
 - If several images are given they are pages/parts of the same receipt; merge them into one result without duplicating lines that overlap.
 - If the image is not a receipt, set is_receipt=false and explain in unclear_points.`;
 
+// The API allows at most 16 nullable/union-typed fields per schema, so every text field is a
+// plain string and "" stands for "not printed"; normalize() turns "" back into null.
 const ITEM_SCHEMA = {
   type: 'object', additionalProperties: false,
   properties: {
-    description: { type: 'string' }, description_en: { type: ['string', 'null'] }, quantity: { type: ['string', 'null'] }, unit: { type: ['string', 'null'] },
-    unit_price: { type: ['string', 'null'] }, amount: { type: ['string', 'null'] }, is_product: { type: 'boolean' }, notes: { type: ['string', 'null'] },
+    description: { type: 'string' }, description_en: { type: 'string' }, quantity: { type: 'string' }, unit: { type: 'string' },
+    unit_price: { type: 'string' }, amount: { type: 'string' }, is_product: { type: 'boolean' }, notes: { type: 'string' },
   },
   required: ['description', 'description_en', 'quantity', 'unit', 'unit_price', 'amount', 'is_product', 'notes'],
 };
 export const RECEIPT_SCHEMA = {
   type: 'object', additionalProperties: false,
   properties: {
-    is_receipt: { type: 'boolean' }, language: { type: ['string', 'null'] }, store_name: { type: ['string', 'null'] }, store_address: { type: ['string', 'null'] },
-    country: { type: ['string', 'null'] }, purchase_date: { type: ['string', 'null'] }, purchase_date_raw: { type: ['string', 'null'] }, currency: { type: ['string', 'null'] },
-    receipt_number: { type: ['string', 'null'] }, subtotal: { type: ['string', 'null'] }, tax: { type: ['string', 'null'] }, total: { type: ['string', 'null'] },
-    payment_method: { type: ['string', 'null'] }, items: { type: 'array', items: ITEM_SCHEMA }, unclear_points: { type: 'array', items: { type: 'string' } },
+    is_receipt: { type: 'boolean' }, language: { type: 'string' }, store_name: { type: 'string' }, store_address: { type: 'string' },
+    country: { type: 'string' }, purchase_date: { type: 'string' }, purchase_date_raw: { type: 'string' }, currency: { type: 'string' },
+    receipt_number: { type: 'string' }, subtotal: { type: 'string' }, tax: { type: 'string' }, total: { type: 'string' },
+    payment_method: { type: 'string' }, items: { type: 'array', items: ITEM_SCHEMA }, unclear_points: { type: 'array', items: { type: 'string' } },
   },
   required: ['is_receipt', 'language', 'store_name', 'store_address', 'country', 'purchase_date', 'purchase_date_raw', 'currency', 'receipt_number', 'subtotal', 'tax', 'total', 'payment_method', 'items', 'unclear_points'],
 };
 
 export class AiError extends Error {}
+
+const nn = (v) => (v === undefined || v === null || String(v).trim() === '' ? null : String(v).trim());
+export function normalize(p) {
+  return {
+    is_receipt: !!p.is_receipt, language: nn(p.language), store_name: nn(p.store_name), store_address: nn(p.store_address), country: nn(p.country),
+    purchase_date: nn(p.purchase_date), purchase_date_raw: nn(p.purchase_date_raw), currency: nn(p.currency), receipt_number: nn(p.receipt_number),
+    subtotal: nn(p.subtotal), tax: nn(p.tax), total: nn(p.total), payment_method: nn(p.payment_method),
+    items: (p.items || []).map((it) => ({ description: String(it.description || '').trim(), description_en: nn(it.description_en), quantity: nn(it.quantity), unit: nn(it.unit),
+      unit_price: nn(it.unit_price), amount: nn(it.amount), is_product: !!it.is_product, notes: nn(it.notes) })).filter((it) => it.description),
+    unclear_points: (p.unclear_points || []).map((x) => String(x)).filter(Boolean),
+  };
+}
 
 // Photo -> JPEG base64 (EXIF orientation honoured, long edge capped, size capped).
 export async function imageToBase64(file, maxEdge = 1568) {
@@ -106,7 +120,7 @@ export async function readReceipt(apiKey, files, { onProgress } = {}) {
   if (res.stop_reason === 'max_tokens') throw new AiError('出力が長すぎて途中で切れました。写真を分けて試してください。');
   const text = (res.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
   let parsed;
-  try { parsed = JSON.parse(text); } catch { throw new AiError('読み取り結果を解釈できませんでした。もう一度試してください。'); }
+  try { parsed = normalize(JSON.parse(text)); } catch { throw new AiError('読み取り結果を解釈できませんでした。もう一度試してください。'); }
   return { parsed, usage: res.usage, model: res.model || AI_MODEL, cost_usd: estimateCostUsd(res.usage), raw: text };
 }
 

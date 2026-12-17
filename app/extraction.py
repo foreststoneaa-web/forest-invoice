@@ -35,10 +35,10 @@ class ExtractionError(Exception):
 SYSTEM_PROMPT = """You transcribe purchase receipts, store invoices and order confirmations for an import bookkeeping system.
 
 Rules:
-- Transcribe only what is printed in the image. Never infer, estimate, round, or fill in a value that is not visible. Use null for anything not printed.
-- Keep product descriptions in the original language exactly as printed (abbreviations included). Provide description_en as a faithful English rendering when you can; otherwise null.
+- Transcribe only what is printed in the image. Never infer, estimate, round, or fill in a value that is not visible. Use an empty string "" for anything not printed.
+- Keep product descriptions in the original language exactly as printed (abbreviations included). Provide description_en as a faithful English rendering when you can; otherwise "".
 - A line is a product only if it represents merchandise. Tax, fees, discounts, deposits, tips, subtotals and totals are not products (is_product=false) but should still be listed so the operator can see them.
-- If quantity is not printed on a line, quantity is null even if it is probably 1.
+- If quantity is not printed on a line, quantity is "" even if it is probably 1.
 - Do not derive country or currency from assumptions. Report them only when the receipt itself shows them.
 - List every uncertainty (blurred digits, cut-off lines, unreadable text, multiple possible readings) in unclear_points in short English sentences.
 - If several images are given they are pages/parts of the same receipt; merge them into one result without duplicating lines that overlap.

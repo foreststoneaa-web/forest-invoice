@@ -326,7 +326,7 @@ def apply_extraction(conn, receipt_id: int, ex: ExtractedReceipt, model: str) ->
                       extraction_json = ?, extraction_model = ?, extraction_error = NULL,
                       extracted_at = datetime('now'), updated_at = datetime('now')
                WHERE id = ?""",
-            (store_id, ex.store_name, ex.purchase_date, ex.purchase_date_raw, ex.currency, ex.receipt_number,
+            (store_id, ex.store_name or None, ex.purchase_date or None, ex.purchase_date_raw or None, ex.currency or None, ex.receipt_number or None,
              to_text(parse_decimal(ex.subtotal)), to_text(parse_decimal(ex.tax)), to_text(parse_decimal(ex.total)),
              ex.model_dump_json(), model, receipt_id),
         )
@@ -345,7 +345,7 @@ def apply_extraction(conn, receipt_id: int, ex: ExtractedReceipt, model: str) ->
             issue("date_unknown", "Purchase date is missing or ambiguous" + (f" (printed: {ex.purchase_date_raw})" if ex.purchase_date_raw else "") + ".")
         if not ex.currency:
             issue("currency_unknown", "Currency is not stated on the receipt. Select it manually.")
-        if ex.total is None:
+        if not ex.total:
             issue("total_unknown", "Grand total could not be read.")
         for p in ex.unclear_points:
             issue("unclear", p)
@@ -368,7 +368,7 @@ def apply_extraction(conn, receipt_id: int, ex: ExtractedReceipt, model: str) ->
                 """INSERT INTO line_items (receipt_id, line_no, description_raw, description_en, qty, unit, unit_price, amount,
                                            include_in_invoice, confirmed, notes)
                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)""",
-                (receipt_id, line_no, it.description, it.description_en, to_text(qty), it.unit, to_text(unit_price),
+                (receipt_id, line_no, it.description, it.description_en or None, to_text(qty), it.unit or None, to_text(unit_price),
                  to_text(amount), 1 if it.is_product else 0,
                  " / ".join(x for x in (it.notes, calc_note) if x) or None),
             )
