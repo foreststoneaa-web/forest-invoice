@@ -129,3 +129,35 @@ export async function testKey(apiKey) {
   const res = await call(apiKey, { model: AI_MODEL, max_tokens: 16, messages: [{ role: 'user', content: 'Reply with OK.' }] });
   return { ok: true, model: res.model, cost_usd: estimateCostUsd(res.usage) };
 }
+
+
+// Business card -> shipper fields (company, person, address, phone, email). "" = not on the card.
+export const CARD_SCHEMA = {
+  type: 'object', additionalProperties: false,
+  properties: { company: { type: 'string' }, person: { type: 'string' }, title: { type: 'string' }, address_lines: { type: 'array', items: { type: 'string' } },
+    phone: { type: 'string' }, email: { type: 'string' }, website: { type: 'string' }, notes: { type: 'string' } },
+  required: ['company', 'person', 'title', 'address_lines', 'phone', 'email', 'website', 'notes'],
+};
+const CARD_PROMPT = `You transcribe business cards for shipping documents. Copy exactly what is printed; use "" (or an empty list) for anything not on the card. Do not invent or complete an address. address_lines: the postal address split into lines as printed, in English/Latin script when the card has it. notes: anything unclear.`;
+
+export async function readBusinessCard(apiKey, files, { onProgress } = {}) {
+  if (!apiKey) throw new AiError('API キーが設定されていません (設定画面)。');
+  onProgress && onProgress('写真を準備中…');
+  const images = [];
+  for (const f of files) images.push(await imageToBase64(f, 1568));
+  onProgress && onProgress('AI が名刺を読み取り中…');
+  const body = {
+    model: AI_MODEL, max_tokens: 4000,
+    system: [{ type: 'text', text: CARD_PROMPT }],
+    messages: [{ role: 'user', content: [...images.map((data) => ({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data } })), { type: 'text', text: 'Transcribe this business card into the required JSON structure.' }] }],
+    output_config: { effort: 'medium', format: { type: 'json_schema', schema: CARD_SCHEMA } },
+    fallbacks: 'default',
+  };
+  const res = await call(apiKey, body);
+  if (res.stop_reason === 'refusal') throw new AiError('この画像は読み取りを断られました。');
+  const text = (res.content || []).filter((b) => b.type === 'text').map((b) => b.text).join('');
+  let card;
+  try { card = JSON.parse(text); } catch { throw new AiError('読み取り結果を解釈できませんでした。'); }
+  const t = (v) => String(v || '').trim();
+  return { company: t(card.company), person: t(card.person), title: t(card.title), address_lines: (card.address_lines || []).map(t).filter(Boolean), phone: t(card.phone), email: t(card.email), website: t(card.website), notes: t(card.notes), cost_usd: estimateCostUsd(res.usage) };
+}

@@ -6,9 +6,9 @@ import { renderCommercialInvoice, renderPackingList } from './pdf.js';
 import { buildWorkbook } from './excel.js';
 import { exportBackup, importBackup, importSettings, shareOrDownload, downloadBlob } from './backup.js';
 import { recognizeMany, langsFor } from './ocr.js';
-import { readReceipt, testKey, AI_MODEL } from './ai.js';
+import { readReceipt, readBusinessCard, testKey, AI_MODEL } from './ai.js';
 
-export const APP_VERSION = '1.4.2';
+export const APP_VERSION = '1.5.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const h = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const val = (s) => h(s ?? '');
@@ -195,6 +195,7 @@ async function viewShipment(id) {
 
 async function viewShipmentEdit(id) {
   const s = await db.get('shipments', id);
+  const st = await M.getSettings();
   setHeader('案件情報の編集', `#/shipments/${id}`); setNav('home');
   render(`<form data-action="shipment-save">${REQ_LEGEND}
   <div class="card"><label>件名</label><input type="text" name="title" value="${val(s.title)}">
@@ -207,6 +208,7 @@ async function viewShipmentEdit(id) {
     <p class="muted small">新しい案件には DAP が最初から入っています。会社ルール: 関税・輸入消費税は日本側 (輸入者) 負担。この場合は通常 <strong>DAP</strong> (送料は発送側、関税・税は受取側 = FOREST.inc) です。発送会社が「関税込みで請求する」契約なら DDP。迷ったら運送会社に「DAP でよいか」を確認してチェックを入れてください。</p></div>
   <div class="card"><h2 style="margin-top:0">発送者 (Shipper / Exporter)</h2>
     <p class="muted small">荷物を発送会社に渡す側です。ご自身で持ち込む場合は担当者名 + FOREST.inc と、現地で荷物を引き渡す住所 (フォワーダーや滞在先)。フォワーダーが輸出者になる場合はその会社名・住所。</p>
+    ${st.ai_api_key ? `<label class="btn secondary block"><input type="file" accept="image/*" data-card hidden>📇 名刺を撮って発送者に入力 (AI)</label><div class="progress" data-card-progress><span class="spinner"></span><span>読み取り中…</span></div>` : '<p class="muted small">設定で AI 読み取りを有効にすると、名刺の写真から発送者欄を埋められます。</p>'}
     <label class="req">名称</label><input type="text" name="exporter_name" data-req value="${val(s.exporter_name)}" placeholder="例: SHINICHI IKUTA (FOREST.inc)"><label class="req">住所 (改行可)</label><textarea name="exporter_address" data-req>${val(s.exporter_address)}</textarea>
     <label>連絡先・担当</label><input type="text" name="exporter_contact" value="${val(s.exporter_contact)}"></div>
   <div class="card"><h2 style="margin-top:0">運送・インボイス情報</h2><div class="grid2">
@@ -216,6 +218,22 @@ async function viewShipmentEdit(id) {
     <label>メモ</label><textarea name="notes">${val(s.notes)}</textarea></div>
   <div class="actions"><button type="submit" class="block">保存</button></div></form>`);
   wireRequired();
+  const cardInput = $('[data-card]');
+  if (cardInput) cardInput.addEventListener('change', async () => {
+    const files = Array.from(cardInput.files || []); if (!files.length) return;
+    const prog = $('[data-card-progress]'); const label = prog.querySelector('span:last-child'); prog.classList.add('show');
+    try {
+      const c = await readBusinessCard(st.ai_api_key, files, { onProgress: (m) => { label.textContent = m; } });
+      const nameParts = [c.company, c.person].filter(Boolean);
+      $('input[name=exporter_name]').value = nameParts.join(' / ');
+      $('textarea[name=exporter_address]').value = c.address_lines.join('\n');
+      $('input[name=exporter_contact]').value = [c.person, c.phone, c.email].filter(Boolean).join(' · ');
+      wireRequired();
+      toast(`名刺を読み取りました${c.cost_usd != null ? ` (約 $${c.cost_usd.toFixed(3)})` : ''}。内容を確認して「保存」を押してください。${c.notes ? ' メモ: ' + c.notes : ''}`, 'info', 8000);
+      if (!c.address_lines.length) toast('名刺に住所が印刷されていないようです。住所は手入力してください。', 'error', 7000);
+    } catch (err) { console.error(err); toast(err.message || String(err), 'error', 7000); }
+    finally { prog.classList.remove('show'); cardInput.value = ''; }
+  });
 }
 
 async function viewReceiptNew(shipmentId) {
