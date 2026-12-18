@@ -9,3 +9,7 @@ __pycache__/
 venv/
 # private contact details for the server edition (merged over config/company.json)
 config/company.local.json
+
+# review files exchanged with Claude (purchase data, never published)
+forest-fix-*.json
+forest-check-*.json
