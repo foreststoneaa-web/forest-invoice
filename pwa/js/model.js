@@ -353,7 +353,10 @@ export async function buildInvoiceData(shipmentId, version) {
   const warnings = checks.map((c) => c.message);
   const isDraft = checks.some((c) => c.level === 'error');
   const rows = await shipmentItems(shipmentId);
-  const lines = rows.map((r, i) => ({ no: i + 1, description: r.description_en || r.description_raw, description_raw: r.description_raw,
+  // the buyer's own Japanese memos written on foreign receipts are not shown on the documents
+  const CJK_COUNTRIES = new Set(['JP', 'CN', 'TW', 'HK', 'MO']);
+  const printable = (raw, country) => CJK_COUNTRIES.has((country || '').toUpperCase()) ? raw : (raw || '').replace(/[\u3040-\u30ff\u3400-\u4dbf\u4e00-\u9fff\uff66-\uff9f]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  const lines = rows.map((r, i) => ({ no: i + 1, description: r.description_en || r.description_raw, description_raw: printable(r.description_raw, r.receipt.store_country),
     qty: parseDecimal(r.qty), unit: r.unit, unit_price: parseDecimal(r.unit_price), amount: parseDecimal(r.amount), currency: r.currency || '?',
     store: r.receipt.store_name || '', purchase_date: r.receipt.purchase_date || r.receipt.purchase_date_raw || '', receipt_number: r.receipt.receipt_number || '',
     package_no: r.package_no ? Number(r.package_no) : null, hs_code: r.hs_code, confirmed: r.confirmed, is_adjustment: (parseDecimal(r.amount) ?? 0) < 0 }));

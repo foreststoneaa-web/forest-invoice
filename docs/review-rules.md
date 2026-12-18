@@ -14,6 +14,8 @@
 - シルバージュエリー: `Sterling silver jewelry (with turquoise)` / `(with colored stones)`。HS 候補 7113.11。
 - 例外: 明らかに彫刻 (angel carving など)、ビーズ、ブレスレット、タンブルは加工品 (7116.20 / 7103.99) のまま。
 
+- 伝票に書いてある**日本語は本人のメモ** (黒推奨 など)。品名には使わず、書類にも出さない (アプリは日本以外・中華圏以外の伝票から日本語を自動で外す)。
+
 ## 店ごとの癖
 
 - **Crystal City (Collier Creek Crystals)**: 分数ポンド (33 1/4 lb)、「less 94」などの一括値引き、最終支払額は欄外に手書き。
