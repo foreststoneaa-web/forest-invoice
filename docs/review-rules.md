@@ -20,7 +20,8 @@
 - **Western Hills**: 商品はタンブルと置物。伝票は商品コードのみ。50% 引き後に端数調整あり。
 - **Gruta Minerals**: 1 行に個別価格を並べる (個数 = 価格の数)。50% 引き。
 - **Skyline Minerals**: 行合計と TOTAL に数十セントの差 → Rounding 行で合わせる。
-- **店名のない伝票** (手書き Thank-You 伝票、ターコイズ伝票): 店名は `Seller not stated on receipt (slip no. …)`。今後は名刺を一緒に撮影する。
+- **店名のない伝票** (手書き Thank-You 伝票、ターコイズ伝票): 店名は `Seller not stated on receipt (slip no. …)`。
+  2026-12 以降の運用: 名刺をもらい、納品書に被らないよう上に置いて 1 枚の写真に撮る。店名・住所・国は名刺から取る (AI 読み取りもそのルール)。
 - **SM Crystals**: 伝票に日付なし。購入日に撮影して日付を入れる。
 
 ## 通し方

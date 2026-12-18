@@ -26,6 +26,7 @@ Rules:
 - List every uncertainty (unclear handwriting, crossed-out numbers, cut-off lines, several possible readings) in unclear_points in short English sentences.
 - If several images are given they are pages/parts of the same receipt; merge them into one result without duplicating lines that overlap.
 - Importer's purchasing profile (Tucson, Arizona, USA shows): the goods are almost always (1) natural quartz crystal rough - smoky/black, rose/pink, clear, golden/yellow/citrine, lemurian, clusters, points, flats, aura-coated quartz - or (2) silver jewelry, plain or set with turquoise or colored stones. Any line that says crystal, Qtz, quartz, cluster, point(s), lemurian or a color + "crystal" is natural quartz crystal rough: description_en = "Natural quartz crystal, rough (<variety as written>)", e.g. "Natural quartz crystal, rough (smoky)". Silver jewelry lines: description_en = "Sterling silver jewelry (<with turquoise / with colored stones>)". Do not apply this to goods that are clearly carvings, beads, bracelets or tumbled stones.
+- A business card (or booth sign) may be placed above the receipt in the same photo. When it is, take store_name, address, phone/email and country from the card (the card belongs to the seller), and note "store name from business card" in unclear_points. Text on the card is never a product line.
 - If the image is not a receipt, set is_receipt=false and explain in unclear_points.`;
 
 // The API allows at most 16 nullable/union-typed fields per schema, so every text field is a
