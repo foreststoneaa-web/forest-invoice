@@ -308,7 +308,8 @@ export async function checklist(shipment) {
   const add = (level, code, message, ja) => checks.push({ level, code, message, ja });
   if (!settings.importer.address_lines.length) add('error', 'importer_address', 'Importer address is not set.', '輸入者の住所が未設定です (設定画面で入力)。');
   if (!shipment.incoterm || !shipment.incoterm_confirmed) add('error', 'incoterm', 'Trade terms (Incoterms) for this shipment have not been confirmed.', 'この発送の貿易条件 (Incoterms) が未確認です (編集画面)。');
-  if (!shipment.exporter_name) add('error', 'exporter', 'Shipper / exporter name and address are not entered.', '発送者 (Shipper) の名称・住所が未入力です (編集画面)。');
+  if (!shipment.exporter_name) add('error', 'exporter', 'Shipper / exporter name is not entered.', '発送者 (Shipper) の名称が未入力です (編集画面)。');
+  else if (!shipment.exporter_address) add('warning', 'exporter_address', 'Shipper address is blank (the carrier usually completes it).', '発送者の住所が空欄です (発送会社が記入する場合は空欄のままで可)。');
   const receipts = await listReceipts(shipment.id);
   if (!receipts.length) add('error', 'no_receipts', 'No receipts have been added.', '領収書がまだありません。');
   const items = await shipmentItems(shipment.id);

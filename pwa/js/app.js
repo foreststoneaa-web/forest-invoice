@@ -8,7 +8,7 @@ import { exportBackup, importBackup, importSettings, shareOrDownload, downloadBl
 import { recognizeMany, langsFor } from './ocr.js';
 import { readReceipt, readBusinessCard, suggestHsCodes, testKey, AI_MODEL } from './ai.js';
 
-export const APP_VERSION = '1.12.0';
+export const APP_VERSION = '1.12.1';
 const $ = (sel, root = document) => root.querySelector(sel);
 const h = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const val = (s) => h(s ?? '');
@@ -214,7 +214,7 @@ async function viewShipmentEdit(id) {
   <div class="card"><h2 style="margin-top:0">発送者 (Shipper / Exporter)</h2>
     <p class="muted small">荷物を発送会社に渡す側です。ご自身で持ち込む場合は担当者名 + FOREST.inc と、現地で荷物を引き渡す住所 (フォワーダーや滞在先)。フォワーダーが輸出者になる場合はその会社名・住所。</p>
     ${st.ai_api_key ? `<label class="btn secondary block"><input type="file" accept="image/*" data-card hidden>📇 名刺を撮って発送者に入力 (AI)</label><div class="progress" data-card-progress><span class="spinner"></span><span>読み取り中…</span></div>` : '<p class="muted small">設定で AI 読み取りを有効にすると、名刺の写真から発送者欄を埋められます。</p>'}
-    <label class="req">名称</label><input type="text" name="exporter_name" data-req value="${val(s.exporter_name)}" placeholder="例: SHINICHI IKUTA (FOREST.inc)"><label class="req">住所 (改行可)</label><textarea name="exporter_address" data-req>${val(s.exporter_address)}</textarea>
+    <label class="req">名称</label><input type="text" name="exporter_name" data-req value="${val(s.exporter_name)}" placeholder="例: SHINICHI IKUTA (FOREST.inc)"><label>住所 (改行可・発送会社が記入するなら空欄で可)</label><textarea name="exporter_address">${val(s.exporter_address)}</textarea>
     <label>連絡先・担当</label><input type="text" name="exporter_contact" value="${val(s.exporter_contact)}"></div>
   <div class="card"><h2 style="margin-top:0">運送・インボイス情報</h2><div class="grid2">
     <div><label>運送会社</label><input type="text" name="carrier" value="${val(s.carrier)}"></div><div><label>追跡番号</label><input type="text" name="tracking_no" value="${val(s.tracking_no)}"></div>
