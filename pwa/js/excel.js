@@ -1,5 +1,6 @@
 // Excel workbook (SheetJS community build): Commercial Invoice, Packing List, Purchase Details, Issues.
 import { parseDecimal } from './money.js';
+import { formatQtyByUnit } from './model.js';
 
 const num = (v) => { const n = parseDecimal(v); return n === null ? null : n; };
 
@@ -25,8 +26,8 @@ export function buildWorkbook(data) {
   inv.push(['No.', 'Description of Goods', 'As printed', 'Store', 'Purchase Date', 'Receipt No.', 'Qty', 'Unit', 'Unit Price', 'Amount', 'Currency', 'HS Code']);
   for (const l of data.lines) inv.push([l.no, l.description, l.description_raw !== l.description ? l.description_raw : '', l.store, l.purchase_date, l.receipt_number, l.qty, l.unit, l.unit_price, l.amount, l.currency, l.hs_code]);
   inv.push([], ['Totals by currency'], ['Currency', 'Lines', 'Total Qty', 'Total Amount', 'Note']);
-  for (const t of data.totals) inv.push([t.currency, t.lines, t.qty, t.amount, t.missing_amount ? `${t.missing_amount} line(s) without amount` : '']);
-  if (data.warnings.length) { inv.push([], [data.is_draft ? 'Open points' : 'Notes']); for (const w of data.warnings) inv.push(['• ' + w]); }
+  for (const t of data.totals) inv.push([t.currency, t.lines, formatQtyByUnit(t.qty_by_unit), t.amount, t.missing_amount ? `${t.missing_amount} line(s) without amount` : '']);
+  if (data.is_draft && data.warnings.length) { inv.push([], ['Open points']); for (const w of data.warnings) inv.push(['• ' + w]); }
   const ws1 = XLSX.utils.aoa_to_sheet(inv);
   ws1['!cols'] = [8, 42, 28, 22, 13, 16, 8, 7, 12, 12, 9, 10].map((w) => ({ wch: w }));
   XLSX.utils.book_append_sheet(wb, ws1, 'Commercial Invoice');
@@ -34,10 +35,11 @@ export function buildWorkbook(data) {
   const pl = head('PACKING LIST');
   pl.push(['Pkg No.', 'Type', 'Dimensions (cm)', 'Gross Wt (kg)', 'Net Wt (kg)', 'Contents', 'Notes']);
   for (const p of data.packages) pl.push([p.package_no, p.kind, p.dimensions, p.gross_weight_kg, p.net_weight_kg, p.lines.map((l) => `${l.description} × ${l.qty ?? '—'}`).join('\n') || '— no items assigned —', p.notes]);
-  if (data.unassigned_lines.length) pl.push(['—', 'Unassigned', '', null, null, data.unassigned_lines.map((l) => `${l.description} × ${l.qty ?? '—'}`).join('\n'), '']);
-  pl.push([], ['Total Packages', data.packages.length], ['Total Gross Weight (kg)', data.total_gross_weight], ['Total Quantity', data.total_qty], [], ['Itemised contents'],
+  if (data.packages.length && data.unassigned_lines.length) pl.push(['—', 'Not assigned', '', null, null, data.unassigned_lines.map((l) => `${l.description} × ${l.qty ?? '—'}`).join('\n'), '']);
+  if (!data.packages.length) pl.push(['', '', '', null, null, 'Package count, dimensions and weights to be completed by the carrier at pick-up.', '']);
+  pl.push([], ['Total Packages', data.packages.length], ['Total Gross Weight (kg)', data.total_gross_weight], ['Total Quantity', data.total_qty_by_unit], [], ['Itemised contents'],
     ['No.', 'Description of Goods', 'Qty', 'Unit', 'Pkg', 'Store', 'Purchase Date']);
-  for (const l of data.lines) pl.push([l.no, l.description, l.qty, l.unit, l.package_no, l.store, l.purchase_date]);
+  for (const l of data.goods_lines) pl.push([l.no, l.description, l.qty, l.unit, l.package_no, l.store, l.purchase_date]);
   const ws2 = XLSX.utils.aoa_to_sheet(pl);
   ws2['!cols'] = [10, 40, 18, 14, 12, 50, 20].map((w) => ({ wch: w }));
   XLSX.utils.book_append_sheet(wb, ws2, 'Packing List');

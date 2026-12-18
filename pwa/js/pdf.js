@@ -1,6 +1,6 @@
 // Commercial Invoice / Packing List PDF rendering with pdf-lib, entirely on the device.
 // Fonts: DejaVu Sans (Latin), Noto Sans Thai, Noto Sans CJK subset (loaded only when needed).
-import { money, qty } from './model.js';
+import { money, qty, formatQtyByUnit } from './model.js';
 
 const A4 = [595.28, 841.89];
 const LETTER = [612, 792];
@@ -23,7 +23,8 @@ export const textScripts = (s) => new Set(Array.from(s || '').filter((c) => !/\s
 function collectScripts(data) {
   const set = new Set();
   const add = (s) => { for (const x of textScripts(s)) set.add(x); };
-  for (const l of data.lines) { add(l.description); add(l.store); }
+  for (const l of data.lines) { add(l.description); add(l.description_raw); add(l.store); add(l.purchase_date); add(l.receipt_number); }
+  add(data.importer.name); data.importer.address_lines.forEach(add); add(data.notes);
   add(data.shipper.name); data.shipper.address_lines.forEach(add); add(data.shipper.contact);
   for (const p of data.packages) add(p.notes);
   return set;
@@ -246,9 +247,9 @@ function header(L, title) {
 
 function footer(L) {
   const d = L.data;
-  if (d.warnings.length) {
+  if (d.is_draft && d.warnings.length) {
     L.space(6);
-    L.text(d.is_draft ? 'Open points (document is a DRAFT until resolved):' : 'Notes for the operator:', { size: 7.5, bold: true, color: L.red });
+    L.text('Open points (document is a DRAFT until resolved):', { size: 7.5, bold: true, color: L.red });
     for (const w of d.warnings) L.text('• ' + w, { size: 7.5, color: L.red, gap: 1.5 });
   }
   if (L.fonts.missing.length) L.text('• Some original-language text could not be rendered (font missing) and is shown as "?".', { size: 7.5, color: L.red, gap: 1.5 });
@@ -282,12 +283,12 @@ export async function renderCommercialInvoice(data, paper = 'A4', base = './') {
   if (!rows.length) rows.push([{ text: '' }, { text: 'No product lines.' }, { text: '' }, { text: '' }, { text: '' }, { text: '' }, { text: '' }]);
   L.table(['No.', 'Description of Goods', 'Store / Receipt', 'Qty', 'Unit Price', 'Amount', 'Cur.'], rows, [0.065, 0.355, 0.2, 0.08, 0.12, 0.12, 0.06]);
   L.space(4);
-  const tot = data.totals.map((t) => [{ text: t.currency, bold: true }, { text: String(t.lines), align: 'right' }, { text: qty(t.qty), align: 'right' },
+  const tot = data.totals.map((t) => [{ text: t.currency, bold: true }, { text: String(t.lines), align: 'right' }, { text: formatQtyByUnit(t.qty_by_unit) || '—', align: 'right' },
     { text: money(t.amount, t.currency) + (t.missing_amount ? ` (+${t.missing_amount} line(s) without amount)` : ''), align: 'right' }]);
   L.ensure(20 * (tot.length + 1));
   const saveMargin = L.margin, saveWidth = L.width;
   L.margin = saveMargin + saveWidth * 0.3; L.width = saveWidth * 0.7;
-  L.table(['Currency', 'Lines', 'Total Qty', 'Total Amount'], tot, [0.2, 0.15, 0.25, 0.4], { align: ['left', 'right', 'right', 'right'] });
+  L.table(['Currency', 'Lines', 'Total Qty (per unit)', 'Total Amount'], tot, [0.14, 0.1, 0.46, 0.3], { align: ['left', 'right', 'right', 'right'] });
   L.margin = saveMargin; L.width = saveWidth;
   footer(L);
   return doc.save();
@@ -305,20 +306,20 @@ export async function renderPackingList(data, paper = 'A4', base = './') {
     { text: qty(p.gross_weight_kg), align: 'right' }, { text: qty(p.net_weight_kg), align: 'right' },
     { text: p.lines.length ? p.lines.map((l) => `${l.description} × ${qty(l.qty)}`).join('\n') : '— no items assigned —', color: p.lines.length ? null : L.red },
   ]);
-  if (data.unassigned_lines.length) rows.push([{ text: '—', align: 'right' }, { text: 'Unassigned', color: L.red }, { text: '' }, { text: '' }, { text: '' }, { text: data.unassigned_lines.map((l) => `${l.description} × ${qty(l.qty)}`).join('\n') }]);
-  if (!rows.length) rows.push([{ text: '' }, { text: 'No packages entered.' }, { text: '' }, { text: '' }, { text: '' }, { text: '' }]);
-  L.table(['Pkg No.', 'Type', 'Dimensions', 'Gross Wt (kg)', 'Net Wt (kg)', 'Contents'], rows, [0.08, 0.1, 0.17, 0.11, 0.11, 0.43]);
+  if (data.packages.length && data.unassigned_lines.length) rows.push([{ text: '—', align: 'right' }, { text: 'Not assigned', color: L.red }, { text: '' }, { text: '' }, { text: '' }, { text: data.unassigned_lines.map((l) => `${l.description} × ${qty(l.qty)}`).join('\n') }]);
+  if (!rows.length) rows.push([{ text: '' }, { text: '' }, { text: '' }, { text: '' }, { text: '' }, { text: 'Package count, dimensions and weights to be completed by the carrier at pick-up. All goods listed below (itemised contents).' }]);
+  L.table(['Pkg No.', 'Type', 'Dimensions', 'Gross Wt (kg)', 'Net Wt (kg)', 'Contents'], rows, [0.08, 0.13, 0.16, 0.1, 0.1, 0.43]);
   L.space(4);
   const summary = [[{ text: 'Total Packages', bold: true }, { text: String(data.packages.length), align: 'right' }],
     [{ text: 'Total Gross Weight', bold: true }, { text: data.total_gross_weight !== null ? `${data.total_gross_weight} kg` : '—', align: 'right' }],
-    [{ text: 'Total Quantity', bold: true }, { text: qty(data.total_qty), align: 'right' }]];
+    [{ text: 'Total Quantity', bold: true }, { text: data.total_qty_by_unit || '—', align: 'right' }]];
   const saveMargin = L.margin, saveWidth = L.width;
-  L.margin = saveMargin + saveWidth * 0.55; L.width = saveWidth * 0.45;
-  L.table(['', ''], summary, [0.55, 0.45], { headerBg: false });
+  L.margin = saveMargin + saveWidth * 0.35; L.width = saveWidth * 0.65;
+  L.table(['', ''], summary, [0.32, 0.68], { headerBg: false });
   L.margin = saveMargin; L.width = saveWidth;
   L.space(8);
   L.text('Itemised contents', { size: 10, bold: true, gap: 4 });
-  const rows2 = data.lines.map((l) => [{ text: String(l.no), align: 'right' }, { text: l.description }, { text: qty(l.qty) + (l.unit ? ` ${l.unit}` : ''), align: 'right' },
+  const rows2 = data.goods_lines.map((l) => [{ text: String(l.no), align: 'right' }, { text: l.description }, { text: qty(l.qty) + (l.unit ? ` ${l.unit}` : ''), align: 'right' },
     { text: l.package_no ? String(l.package_no) : '—', align: 'right' }, { text: l.store }, { text: l.purchase_date || '' }]);
   L.table(['No.', 'Description of Goods', 'Qty', 'Pkg', 'Store', 'Date'], rows2, [0.06, 0.44, 0.1, 0.07, 0.2, 0.13]);
   footer(L);

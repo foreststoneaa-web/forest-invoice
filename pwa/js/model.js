@@ -298,6 +298,7 @@ export function totalsByCurrency(items) {
     const a = parseDecimal(it.amount), q = parseDecimal(it.qty);
     if (a === null) b.missing_amount += 1; else b.amount = sum([b.amount, a]);
     if (q !== null) b.qty = sum([b.qty, q]);
+    if (q !== null && !((a ?? 0) < 0)) { const u = normalizeUnit(it.unit); b.qty_by_unit ||= {}; b.qty_by_unit[u] = sum([b.qty_by_unit[u] || 0, q]); }
   }
   return out;
 }
@@ -318,7 +319,8 @@ export async function checklist(shipment) {
   cnt((i) => !i.confirmed, 'unconfirmed_items', (n) => `${n} product line(s) have not been confirmed.`, (n) => `原本と照合していない明細が ${n} 行あります。`);
   cnt((i) => !i.description_en, 'missing_english', (n) => `${n} product line(s) have no English description.`, (n) => `英語品名が未入力の明細が ${n} 行あります。`);
   cnt((i) => parseDecimal(i.amount) === null, 'missing_amount', (n) => `${n} product line(s) have no amount.`, (n) => `金額が未入力の明細が ${n} 行あります。`);
-  cnt((i) => parseDecimal(i.qty) === null, 'missing_qty', (n) => `${n} product line(s) have no quantity.`, (n) => `数量が未入力の明細が ${n} 行あります。`);
+  // discount / rounding lines (negative amount) are not goods: no quantity needed
+  cnt((i) => parseDecimal(i.qty) === null && !((parseDecimal(i.amount) ?? 0) < 0), 'missing_qty', (n) => `${n} product line(s) have no quantity.`, (n) => `数量が未入力の明細が ${n} 行あります。`);
   const noCur = receipts.filter((r) => !r.currency).length;
   if (noCur) add('error', 'currency', `${noCur} receipt(s) have no currency.`, `通貨が未設定の領収書が ${noCur} 件あります。`);
   const open = (await db.byIndex('issues', 'shipment_id', shipment.id)).filter((i) => !i.resolved).length;
@@ -354,7 +356,8 @@ export async function buildInvoiceData(shipmentId, version) {
   const lines = rows.map((r, i) => ({ no: i + 1, description: r.description_en || r.description_raw, description_raw: r.description_raw,
     qty: parseDecimal(r.qty), unit: r.unit, unit_price: parseDecimal(r.unit_price), amount: parseDecimal(r.amount), currency: r.currency || '?',
     store: r.receipt.store_name || '', purchase_date: r.receipt.purchase_date || r.receipt.purchase_date_raw || '', receipt_number: r.receipt.receipt_number || '',
-    package_no: r.package_no ? Number(r.package_no) : null, hs_code: r.hs_code, confirmed: r.confirmed }));
+    package_no: r.package_no ? Number(r.package_no) : null, hs_code: r.hs_code, confirmed: r.confirmed, is_adjustment: (parseDecimal(r.amount) ?? 0) < 0 }));
+  const goodsLines = lines.filter((l) => !l.is_adjustment);
   const tmap = totalsByCurrency(rows);
   const totals = Object.keys(tmap).sort().map((c) => ({ currency: c, ...tmap[c] }));
   const packages = (await listPackages(shipmentId)).map((p) => ({ package_no: Number(p.package_no), kind: p.kind, length_cm: p.length_cm, width_cm: p.width_cm, height_cm: p.height_cm,
@@ -362,7 +365,7 @@ export async function buildInvoiceData(shipmentId, version) {
     dimensions: [p.length_cm, p.width_cm, p.height_cm].every((x) => parseDecimal(x) !== null) ? `${p.length_cm} x ${p.width_cm} x ${p.height_cm} cm` : '' }));
   const byNo = Object.fromEntries(packages.map((p) => [p.package_no, p]));
   const unassigned = [];
-  for (const l of lines) {
+  for (const l of goodsLines) {
     if (l.package_no && byNo[l.package_no]) byNo[l.package_no].lines.push(l);
     else if (l.package_no) { const shell = { package_no: l.package_no, kind: 'Carton', dimensions: '', gross_weight_kg: null, net_weight_kg: null, notes: '', lines: [l] }; byNo[l.package_no] = shell; packages.push(shell); packages.sort((a, b) => a.package_no - b.package_no); }
     else unassigned.push(l);
@@ -378,11 +381,21 @@ export async function buildInvoiceData(shipmentId, version) {
     origin_country: countryName(sh.origin_country), destination_country: countryName(sh.destination_country), shipping_method: sh.shipping_method || '',
     incoterm: sh.incoterm && sh.incoterm_confirmed ? sh.incoterm : 'TO BE CONFIRMED', duties_text: settings.duties_text, carrier: sh.carrier || '', tracking_no: sh.tracking_no || '',
     ship_date: sh.ship_date || '', lines, totals, packages, unassigned_lines: unassigned, total_gross_weight: totalGross,
-    total_qty: sum(lines.map((l) => l.qty)), receipts: await listReceipts(shipmentId), issues: await db.byIndex('issues', 'shipment_id', shipmentId),
+    total_qty: sum(lines.map((l) => l.qty)), total_qty_by_unit: qtyByUnit(goodsLines), goods_lines: goodsLines, receipts: await listReceipts(shipmentId), issues: await db.byIndex('issues', 'shipment_id', shipmentId),
     notes: sh.notes || '', prepared_by: imp.contact_person, generated_at: today,
   };
 }
 
+// unit spellings that mean the same thing are summed together
+const UNIT_ALIAS = { gram: 'g', grams: 'g', gm: 'g', gms: 'g', kilogram: 'kg', kilograms: 'kg', kgs: 'kg', lbs: 'lb', pound: 'lb', pounds: 'lb', pc: 'pcs', piece: 'pcs', pieces: 'pcs', pcs: 'pcs', ea: 'pcs', each: 'pcs', box: 'boxes', bag: 'bags', flats: 'flat', pairs: 'pair', lots: 'lot', carat: 'ct', carats: 'ct', cts: 'ct' };
+export const normalizeUnit = (u) => { const k = (u || 'pcs').trim().toLowerCase().replace(/\.$/, ''); return UNIT_ALIAS[k] || k; };
+// "133.17 lb · 33.6 kg · 475 pcs": quantities summed per unit (never across units)
+export function qtyByUnit(lines) {
+  const by = {};
+  for (const l of lines) { if (l.qty === null || l.qty === undefined) continue; const u = normalizeUnit(l.unit); by[u] = sum([by[u] || 0, l.qty]); }
+  return Object.entries(by).map(([u, q]) => `${fmtQty(q, '—')} ${u}`).join(' · ');
+}
+export const formatQtyByUnit = (map) => Object.entries(map || {}).map(([u, q]) => `${fmtQty(q, '—')} ${u}`).join(' · ');
 export const money = (v, cur) => fmt(v, cur, '—');
 export const qty = (v) => fmtQty(v, '—');
 
