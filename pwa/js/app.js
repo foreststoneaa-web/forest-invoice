@@ -8,7 +8,7 @@ import { exportBackup, importBackup, importSettings, shareOrDownload, downloadBl
 import { recognizeMany, langsFor } from './ocr.js';
 import { readReceipt, readBusinessCard, suggestHsCodes, testKey, AI_MODEL } from './ai.js';
 
-export const APP_VERSION = '1.12.2';
+export const APP_VERSION = '1.13.0';
 const $ = (sel, root = document) => root.querySelector(sel);
 const h = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const val = (s) => h(s ?? '');
@@ -143,6 +143,7 @@ async function viewShipment(id) {
   const totals = M.totalsByCurrency(items);
   const openIssues = issues.filter((i) => !i.resolved);
   const unassigned = items.filter((i) => !i.package_no).length;
+  const reviewedCount = receipts.filter((r) => r.reviewed_at).length; const unreviewedCount = receipts.length - reviewedCount;
   docs.sort((a, b) => b.created_at.localeCompare(a.created_at));
   render(`
   <div class="card"><dl class="kv">
@@ -166,7 +167,7 @@ async function viewShipment(id) {
   <h2>領収書 (${receipts.length})</h2>
   ${receipts.map((r) => `<a class="card link" href="#/receipts/${r.id}"><div class="row"><div class="grow"><div><strong>${h(r.store_name) || '店舗不明'}</strong></div>
     <div class="muted small">${h(r.purchase_date || r.purchase_date_raw) || '日付不明'} · ${h(r.currency) || '通貨?'} ${r.total ? fmt(r.total, r.currency) : '合計不明'} · 明細 ${r.item_count}</div></div>
-    <div style="text-align:right">${statusBadge(r)}${r.open_issues ? `<div class="small muted">未確認 ${r.open_issues}</div>` : ''}</div></div></a>`).join('') || '<div class="card muted">領収書がありません。「領収書を追加」から登録してください。</div>'}
+    <div style="text-align:right">${statusBadge(r)}${r.reviewed_at ? '<div class="small muted">✅ Claude チェック済</div>' : ''}${r.open_issues ? `<div class="small muted">未確認 ${r.open_issues}</div>` : ''}</div></div></a>`).join('') || '<div class="card muted">領収書がありません。「領収書を追加」から登録してください。</div>'}
 
   ${openIssues.length ? `<h2>未確認事項 (${openIssues.length})</h2>${openIssues.map((i) => `<div class="issue"><div>${h(i.message_ja || i.message)}</div><button class="small secondary" data-action="resolve-issue" data-id="${i.id}">済</button></div>`).join('')}` : ''}
 
@@ -182,8 +183,10 @@ async function viewShipment(id) {
       <label>メモ</label><input type="text" name="notes"><div class="actions"><button type="submit" class="secondary">保存</button></div></form></details></div>
 
   <h2>最終チェック (Claude に送る)</h2>
-  <div class="card"><p class="muted small">出張の最後に、この案件を 1 つのファイルに書き出して Claude とのチャットに添付してください。伝票の写真・明細・写真をもとに、品名の英語・数量・値引き・HS コードを整えた「修正ファイル」が返ってきます。それを下で取り込むと、書類を作れる状態になります。</p>
-    <div class="actions"><button type="button" class="block" data-action="check-export">📤 チェック用ファイルを書き出す (Claude へ)</button></div>
+  <div class="card"><p class="muted small">毎晩 (または出張の最後に)、この案件をファイルに書き出して Claude とのチャットに添付してください。伝票の写真・明細をもとに、品名の英語・数量・値引き・HS コードを整えた「修正ファイル」が返ってきます。それを下で取り込むと、その伝票は「チェック済み」になり、次回の書き出しには含まれません。</p>
+    <p class="muted small">チェック済み ${reviewedCount} 枚 / 未チェック ${unreviewedCount} 枚</p>
+    <div class="actions"><button type="button" class="block" data-action="check-export" data-scope="unreviewed">📤 未チェックの伝票を書き出す (Claude へ)</button></div>
+    <div class="actions"><button type="button" class="secondary small" data-action="check-export" data-scope="all">全部の伝票を書き出す</button></div>
     <label>修正ファイルを取り込む (forest-fix-….json)</label><input type="file" id="fix-file" accept="application/json,.json">
     <div class="actions"><button type="button" class="secondary small" data-action="fix-import">修正を取り込む</button></div></div>
   <h2 id="documents">書類出力</h2>
@@ -623,7 +626,7 @@ async function handleClick(e) {
         const res = await M.consolidateReceipt(rid, { description: desc.trim() });
         go(`#/receipts/${rid}`, `${res.count} 行を 1 行にまとめました${res.lbs ? ` (重量合計 約 ${Math.round(res.lbs * 100) / 100} lb)` : ''}。数量・金額を確認して「これで OK」。`); break; }
       case 'photo-delete': { if (confirm('この写真を削除しますか?')) { await M.deletePhoto(el.dataset.id); route(); } break; }
-      case 'check-export': { busy(true, 'チェック用ファイルを作成中…'); try { const pkg = await M.buildCheckPackage(sid); const sh = await db.get('shipments', sid); const name = `forest-check-${sh.code.replace(/[^A-Za-z0-9_-]/g, '_')}-${pkg.exported_at.slice(0, 10)}.json`; busy(false); await shareOrDownload(new TextEncoder().encode(JSON.stringify(pkg)), name, 'application/json'); toast('Claude とのチャットにこのファイルを添付して「チェックして」と送ってください。', 'info', 8000); } finally { busy(false); } break; }
+      case 'check-export': { const scope = el.dataset.scope || 'all'; busy(true, 'チェック用ファイルを作成中…'); try { const pkg = await M.buildCheckPackage(sid, { scope }); if (!pkg.receipts.length) { busy(false); toast('未チェックの伝票はありません。', 'info'); break; } const sh = await db.get('shipments', sid); const name = `forest-check-${sh.code.replace(/[^A-Za-z0-9_-]/g, '_')}-${pkg.exported_at.slice(0, 10)}${scope === 'unreviewed' ? '-new' : ''}.json`; busy(false); await shareOrDownload(new TextEncoder().encode(JSON.stringify(pkg)), name, 'application/json'); toast('Claude とのチャットにこのファイルを添付して「チェックして」と送ってください。', 'info', 8000); } finally { busy(false); } break; }
       case 'fix-import': { const f = $('#fix-file').files[0]; if (!f) { toast('修正ファイルを選んでください', 'error'); return; } const n = await M.applyFixFile(JSON.parse(await f.text())); go(`#/shipments/${sid}`, `修正を取り込みました (${n} 件)。チェックリストを確認して書類を作成してください。`); break; }
       case 'prorate': { const res = await M.prorateToTotal(rid); go(`#/receipts/${rid}`, res.changed ? `${res.changed} 行を支払額 ${fmt(res.total)} に合わせて按分しました (定価合計 ${fmt(res.lineSum)})。` : 'すでに支払額と一致しています。'); break; }
       case 'merge-same': { const res = await M.mergeSameDescription(rid); go(`#/receipts/${rid}`, res.lines ? `同じ品名 ${res.merged} 行を ${res.lines} 行に合算しました。数量・金額を確認して「これで OK」。` : '合算できる同名の行はありません。'); break; }

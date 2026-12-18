@@ -498,13 +498,14 @@ async function blobToBase64(blob) {
 }
 
 // ------------------------------------------------------------------ check package (sent to Claude for the final review)
-export async function buildCheckPackage(shipmentId) {
+export async function buildCheckPackage(shipmentId, { scope = 'all' } = {}) {
   const sh = await db.get('shipments', shipmentId);
   const settings = await getSettings();
-  const receipts = await listReceipts(shipmentId);
+  let receipts = await listReceipts(shipmentId);
+  if (scope === 'unreviewed') receipts = receipts.filter((r) => !r.reviewed_at);
   const items = await db.all('items');
   const photos = await db.byIndex(db.PHOTO_STORE, 'shipment_id', shipmentId);
-  const out = { app: 'forest-invoice-check', version: 1, exported_at: db.now(), importer: settings.importer,
+  const out = { app: 'forest-invoice-check', version: 1, exported_at: db.now(), scope, importer: settings.importer,
     shipment: sh, packages: await listPackages(shipmentId), issues: (await db.byIndex('issues', 'shipment_id', shipmentId)), receipts: [] };
   for (const r of receipts) {
     const its = items.filter((i) => i.receipt_id === r.id).sort((a, b) => a.line_no - b.line_no);
@@ -535,6 +536,10 @@ export async function applyFixFile(fix) {
     await db.put('items', { id: db.newId(), receipt_id: it.receipt_id, line_no: siblings.length + 1, description_raw: '', description_en: '', qty: '', unit: '', unit_price: '', amount: '', hs_code: '', hs_note: '', package_no: '', include_in_invoice: true, confirmed: false, notes: '', created_at: db.now(), ...pick(it, ITEM_FIELDS) }); n++;
   }
   for (const id of fix.delete_items || []) { await db.del('items', id); n++; }
+  // every receipt the fix touched counts as reviewed (so the next check export can send only the new ones)
+  const touched = new Set((fix.receipts || []).map((r) => r.id).concat((fix.new_items || []).map((i) => i.receipt_id)));
+  for (const it of fix.items || []) { const cur = await db.get('items', it.id); if (cur) touched.add(cur.receipt_id); }
+  for (const rid of touched) { const cur = await db.get('receipts', rid); if (cur && !cur.reviewed_at) await db.put('receipts', { ...cur, reviewed_at: db.now() }); }
   for (const pk of fix.packages || []) { if (fix.shipment && fix.shipment.id) { await savePackage(fix.shipment.id, pk); n++; } }
   // resolve all open issues of touched receipts when the fix says so
   if (fix.resolve_issues && fix.shipment && fix.shipment.id) {
