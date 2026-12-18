@@ -12,6 +12,7 @@
 | レシート入力 | AI 読み取り (Claude API、任意・従量課金)、端末内 OCR、iPhone の文字認識 → 貼り付け、手入力 | 同左 + 任意で Claude API 自動読み取り (有料) |
 | 書類作成 | iPhone 内で PDF / Excel を作成し共有・印刷 | サーバーで作成 |
 | 導入手順 | [docs/iphone-standalone.md](docs/iphone-standalone.md) | 下記 |
+| 最終チェックのルール (Claude の記憶) | [docs/review-rules.md](docs/review-rules.md) | 下記 |
 
 費用をかけず、PC をつけっぱなしにしない運用なら **iPhone 単体版** を使ってください。
 
